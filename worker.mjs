@@ -1,0 +1,165 @@
+import {readBridge,completionState} from './read-state.mjs'
+import {collector} from './sources.mjs'
+import {build,summary,badge,syncReplies} from './model.mjs'
+import {navigate,replyHandler,showBoard} from './actions.mjs'
+import {restoreRail,railStatus,botBadgeStatus} from './rail/lifecycle.mjs'
+import {illustrationFor,imageChunk,imageInfo} from './attachments.mjs'
+
+export default function activate(orca) {
+  const collect = collector(orca)
+  const reply = replyHandler(undefined,orca.storage)
+  const startup = restoreRail()
+  let board
+  let refreshing
+  const native = readBridge()
+  let state
+  let writes = Promise.resolve()
+  async function loadState() {
+    if (state) return
+    state = await orca.storage.get('completion-v2') ||
+      {seen:await orca.storage.get('seen') || {}, inbox:{}}
+  }
+
+  function serialize(fn) {
+    const write = writes.then(fn)
+    writes = write.catch(()=>{})
+    return write
+  }
+
+  async function publish(next, changes=[], local=false) {
+    const updated = completionState(next,state,changes)
+    if (JSON.stringify(updated)!==JSON.stringify(state)) {
+      await orca.storage.set('completion-v2',updated)
+    }
+    state = updated
+    if (local) native.request(changes.map(c=>c.row))
+    next.counts.unread = next.rows.filter(r=>r.lane==='done' && state.seen[r.id]!==r.at).length
+    const status = railStatus(badge(next),await startup)
+    try { await orca.host.call('statusBar.update',status) }
+    catch {
+      if (!next.problems.some(p=>p.label==='状态栏')) next.problems.push({label:'状态栏',code:'update_failed'})
+    }
+    board = next
+    orca.panels.post('updated',{at:next.at})
+    return status
+  }
+
+  async function syncBotBadges(sources,next) {
+    try { await orca.host.call('statusBar.update',botBadgeStatus(sources,next)) }
+    catch { console.warn('Bot 角标同步失败') }
+  }
+
+  async function update() {
+    const [feed,rail] = await Promise.all([collect(),startup,loadState()])
+    await serialize(async ()=>{
+      const next = build(feed,Date.now(),state.inbox)
+      await syncReplies(next,reply.receipts)
+      next.railNotice = rail.notice
+      const previousLog = board?.log
+      const status = await publish(next)
+      await syncBotBadges(feed.data,next)
+      next.log = JSON.stringify({hosts:feed.data.map(d=>[d.host.name,d.bots.length,d.trees.length,d.agents.length]),
+        counts:next.counts,issues:next.problems.map(p=>p.code),badge:status.text})
+      if (next.log!==previousLog) console.info('看板同步',next.log)
+    })
+  }
+
+  function refresh() {
+    if (!refreshing) refreshing = update().catch(async error => {
+      console.warn('看板同步失败', error.code || error.name)
+      if (!board) board = build({data:[],problems:[]})
+      board.problems = [{label:'看板同步',code:'sync_failed',at:board.rows.length ? board.at : null}]
+      await syncBotBadges([],board)
+      await orca.host.call('statusBar.update',railStatus(badge(board),await startup)).catch(()=>{})
+      orca.panels.post('updated',{at:board.at})
+    }).finally(()=>{refreshing = null})
+    return refreshing
+  }
+
+  function find(input) {
+    const row = board?.rows.find(t=>t.id===input.id)
+    if (!row) throw new Error('任务已变化，请刷新')
+    return row
+  }
+
+  function mark(input) {
+    return serialize(async ()=>{
+      const targets = input.rows || [input]
+      if (!targets.length || input.read===false) throw new Error('请选择未读的完成结果')
+      const changes = targets.map(target=>{
+        const row = find(target)
+        if (row.lane!=='done' || row.at!==target.at) throw new Error('完成记录已变化，请刷新')
+        return {row,read:true}
+      })
+      await publish(board,changes,true)
+      return true
+    })
+  }
+
+  orca.commands.register('syncRead',input=>{
+    if (!input?.turns) return refresh().then(()=>'已刷新任务看板')
+    return serialize(async ()=>{
+      if (!board || !state || Date.now()-board.at>90000) return []
+      const {changes,acknowledge} = native.accept(board.rows,input.turns)
+      const updates = changes.filter(({row,read})=>(state.seen[row.id]===row.at)!==read)
+      if (updates.length) await publish(board,updates)
+      return acknowledge
+    })
+  })
+
+  async function open() {
+    await showBoard()
+    return '已请求打开任务看板'
+  }
+  orca.commands.register('showBoard',open)
+  orca.panels.handle('wide',open)
+  orca.panels.handle('sidebarWidth',width=>serialize(async ()=>{
+    if (width == null) return (await orca.storage.get('sidebarWidth')) ?? null
+    if (!Number.isSafeInteger(width) || width <= 0) throw new Error('左侧栏宽度无效')
+    await orca.storage.set('sidebarWidth',width)
+    return width
+  }))
+  orca.panels.handle('snapshot',async (input,ctx)=>{
+    if (!board || (input?.refresh && Date.now()-board.at > 2000)) await refresh()
+    const {log,...snapshot} = summary(board,state?.seen || {})
+    const view = ['group','status'].includes(input?.mode) ? input.mode : ''
+    console.info('看板读取',ctx.panel.surface,snapshot.at,snapshot.counts.needs,snapshot.counts.running,view)
+    return snapshot
+  })
+  orca.panels.handle('detail',async input=>{
+    const row = find(input)
+    return {lane:row.lane,detail:row.detail?.slice(0,20000) || '',criteria:row.criteria || '',
+      urls:row.urls || [],images:imageInfo(row.question),askedAt:row.question?.askedAt || null,
+      hasHistory:row.host==='local' && !!row.uid && !row.question?.event,
+      context:row.question?.context || '',available:!!row.question?.available,
+      revision:row.question?.revision || null,receipts:row.canReply ? await reply.receipts(row) : {},
+      choices:row.choices || [],version:row.version ?? null,at:row.at ?? null,
+      target:row.jump?.kind || null,children:(row.children || []).map(c=>({title:c.title,lane:c.lane,workspace:c.workspace || '',jump:!!c.jump}))}
+  })
+  orca.panels.handle('illustration',async input=>{
+    const row = find(input)
+    if (row.question?.revision!==input.revision) return null
+    return imageInfo(await illustrationFor(row))
+  })
+  orca.panels.handle('image',input=>imageChunk(find(input),input))
+  orca.panels.handle('jump',input=>navigate(orca,find(input),input.child))
+  orca.panels.handle('mark',mark)
+  orca.panels.handle('reply',async input=>{
+    if (board.problems.length || Date.now()-board.at>90000) throw new Error('数据不完整，请先刷新')
+    const task = find(input)
+    try {
+      return await reply(task,input)
+    } finally {
+      void reply.receipts(task).then(receipts=>{
+        const key = String(input.choice?.index ?? 'manual')
+        if (!input.answers && !receipts[key]) return
+        const state = input.answers ? {receipts} : {key,status:receipts[key]}
+        orca.panels.post('reply-state',{id:task.id,revision:task.question?.revision || null,...state})
+      }).catch(()=>console.warn('答复状态同步失败'))
+      // A collection begun before submission may still contain the old question.
+      void Promise.resolve(refreshing).then(refresh)
+    }
+  })
+  void refresh()
+  setInterval(refresh,30000).unref()
+}

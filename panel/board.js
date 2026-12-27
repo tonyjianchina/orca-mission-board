@@ -1,0 +1,683 @@
+import {initial,select,short,lanes,fullyReplied,unansweredChoices,directoryFor} from './filter.js'
+import {$,active,button,el} from './dom.js'
+import {navigation} from './navigation.js'
+import {setupSidebar} from './sidebar.js'
+import {handleLinks,linkedText,webAddress} from './rich-text.js'
+import {clearImages,displayImages} from './images.js'
+
+const views = {status:{...initial,mode:'status'},group:{...initial}}
+let state = views.group
+const api = window.orca
+const request = (name,input=null) => api.plugin.request(name,input,{timeoutMs:30000})
+const editor = !!api.document
+let board, selected, detail, hosts, toastTimer, loading, pendingLoad
+const drafts = new Map()
+let triggerClass
+let reading = []
+const nav = navigation({changeScope,showGroups})
+setupSidebar(request,message)
+let sending = false
+let lastError = ''
+handleLinks($('drawer'),api,message)
+const time = at => new Date(at).toLocaleTimeString('zh-CN',{hour12:false})
+const fullTime = at => new Date(at).toLocaleString('zh-CN',{hour12:false})
+
+function message(text,origin) {
+  if (origin && origin===selected) { feedback(text); return }
+  clearTimeout(toastTimer)
+  $('toast').textContent = text
+  $('toast').hidden = false
+  toastTimer = setTimeout(()=>$('toast').hidden=true,4000)
+}
+async function action(name,input,control) {
+  const origin = $('drawer').contains(control) ? selected : null
+  control.disabled = true
+  try { message(await request(name,input),origin) }
+  catch(error) { message(error.message,origin) }
+  finally { control.disabled = false }
+}
+function relative(at) {
+  if (!at) return ''
+  const min = Math.floor((Date.now()-at)/60000)
+  if (min<1) return '刚刚'
+  if (min<60) return min+'分'
+  if (min<1440) return Math.floor(min/60)+'时'
+  return Math.floor(min/1440)+'天'
+}
+function change(patch) {
+  closeDetail(false)
+  Object.assign(state,patch)
+  if ($('search').value!==state.query) $('search').value = state.query
+  render()
+  $('board').scrollTo(0,0)
+}
+function changeScope(patch) {
+  change({source:'all',owner:null,query:'',lane:'',quiet:false,...patch})
+  if (state.quiet) document.querySelector('.lane.quiet')?.scrollIntoView({block:'start'})
+}
+function switchMode(mode) {
+  if (views[mode]===state) return
+  const {row} = state
+  state = views[mode]
+  change({row})
+}
+function showGroups() {
+  if (matchMedia('(max-width:555px)').matches) closeDetail(false)
+  switchMode('group')
+}
+function locateLane(lane) {
+  change({lane:state.lane===lane ? '' : lane})
+}
+function locateLaneInView(lane) {
+  const head = document.querySelector('.grid .lane.'+lane+' .lane-head')
+  if (!head) return
+  const grid = document.querySelector('.grid')
+  $('board').scrollTo(head.getBoundingClientRect().left-grid.getBoundingClientRect().left,0)
+  if (!matchMedia('(prefers-reduced-motion:reduce)').matches) {
+    head.animate([{background:'var(--selection)'},{background:'var(--canvas)'}],{duration:420})
+  }
+}
+function controls(counts) {
+  for (const field of ['source','mode']) {
+    for (const b of $(field).children) active(b,state[field]===b.dataset[field])
+  }
+  // Keep the focused statistic in place when a filter changes or the board refreshes.
+  for (const k of [...Object.keys(short),'unread']) {
+    let b = $('stats').querySelector('.'+k)
+    if (!b) {
+      b = button(k,'',()=>locateLane(k))
+      if (k==='unread') {
+        b.append(el('i','bell'),'未读',el('b',''))
+      } else {
+        const label = ['needs','running'].includes(k) ? lanes[k] : short[k]
+        b.append(el('span','dot'),el('span','stat-label',label),el('b',''))
+        b.dataset.short = short[k]
+      }
+      $('stats').append(b)
+    }
+    b.title = state.lane===k ? '返回全部状态' : '只看'+lanes[k]
+    b.querySelector('b').textContent = counts[k]
+    b.setAttribute('aria-label',lanes[k]+' '+counts[k])
+    b.classList.toggle('zero',!counts[k])
+    active(b,state.lane===k)
+  }
+  $('density').querySelector('span').textContent = state.row?'卡片':'单行'
+  $('density').title = state.row?'切换到信息卡片':'切换到紧凑单行'
+  $('density').setAttribute('aria-label',$('density').title)
+}
+function startTime(schedule,compact=state.row) {
+  const at = schedule?.at
+  if (!at) {
+    return el('span','start',schedule?.unavailable ? '排期读取失败' : '开始时间待定')
+  }
+  const start = new Date(at)
+  const today = new Date()
+  const tomorrow = new Date(today)
+  tomorrow.setDate(today.getDate()+1)
+  const month = start.getMonth()+1
+  let day = month+'月'+start.getDate()+'日'
+  if (start.toDateString()===today.toDateString()) day = '今天'
+  else if (start.toDateString()===tomorrow.toDateString()) day = '明天'
+  else if (compact) day = month+'/'+start.getDate()
+  else if (start.getFullYear()!==today.getFullYear()) day = start.getFullYear()+'年'+day
+  const clock = start.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+  const stamp = el('time','start',schedule.due ? clock : day+' '+clock)
+  stamp.dateTime = start.toISOString()
+  const label = schedule.due ? '计划时间已到' : '下次开始'
+  stamp.title = label+' '+fullTime(at)
+  if (!compact) stamp.prepend(el('span','start-label',label+' '))
+  else if (schedule.due) stamp.append(' 已到')
+  return stamp
+}
+function card(r) {
+  const host = hosts.get(r.host)
+  const item = el('article','card '+r.lane+(state.row?' row':'')+(r.read?' read':''))
+  item.dataset.rowId = r.id
+  const unread = r.lane==='done' && !r.read
+  item.classList.toggle('unread',unread)
+  if (selected?.id===r.id) item.setAttribute('aria-current','true')
+  const title = el('button','title',r.title)
+  title.setAttribute('aria-controls','drawer')
+  item.onclick = event=>{
+    if (event.target.closest('.go')) return
+    openDetail(r,event.target.closest('button') || title)
+  }
+  const start = r.lane==='waiting' && !r.replied ? startTime(r.schedule) : null
+  title.title = [r.title,start?.title || start?.textContent,r.context,r.note,r.hint].filter(Boolean).join('\n')
+  title.setAttribute('aria-label',(unread?'未读 · ':'')+r.title)
+  if (unread) title.prepend(el('i','bell'))
+  const date = el('time','',relative(r.at))
+  if (r.at) date.title = (start?'最近更新 ':'')+fullTime(r.at)
+  const parts = []
+  const chip = el('span','host',host.short)
+  chip.title = host.name
+  parts.push(chip)
+  if (r.owner && r.owner!==r.title) {
+    const owner = el('span','owner',r.owner)
+    owner.title = (r.source==='bot'?'Bot · ':'项目 · ')+r.owner
+    parts.push(owner)
+  }
+  if (r.replied && r.lane==='waiting' && state.row) parts.push(el('span','hint','已回复'))
+  else if (r.hint==='计划' || r.hint==='Agent 待处理') parts.push(el('span','hint',r.hint))
+  if (r.read) parts.push(el('span','read-label','✓ 已读'))
+  const meta = el('div','meta')
+  meta.append(...parts)
+  let bottom = item
+  if (state.row) {
+    item.append(meta,title,start || date)
+  } else {
+    item.append(title)
+    if (start) item.append(start)
+    if (r.context) item.append(el('div','context',r.context))
+    if (r.note) {
+      const note = el('div','note',r.note)
+      note.title = r.note
+      item.append(note)
+    }
+    bottom = el('div','bottom')
+    bottom.append(meta,date)
+    item.append(bottom)
+  }
+  if (r.lane==='needs') {
+    const handle = el('button','handle','处理')
+    handle.setAttribute('aria-controls','drawer')
+    handle.setAttribute('aria-label','处理 · '+r.title)
+    bottom.append(handle)
+  }
+  if (r.jump) {
+    const go = button('go','直达 ↗',()=>action('jump',{id:r.id},go))
+    go.title = '直达 · '+host.name
+    go.setAttribute('aria-label',go.title+' · '+r.title)
+    bottom.append(go)
+  }
+  return item
+}
+function group({lane,title,rows},unread=[]) {
+  const box = el('section','lane '+lane)
+  box.dataset.lane = lane
+  const head = el('h2','lane-head')
+  if (lane==='quiet') head.append(title,el('small','',rows.length))
+  else {
+    const focus = button('lane-title','',()=>{
+      change({lane:state.lane ? '' : lane})
+      document.querySelector('.lane.'+lane+' .lane-title').focus({preventScroll:true})
+      locateLaneInView(lane)
+    })
+    focus.title = state.lane ? '返回全部状态' : '只看'+title
+    focus.setAttribute('aria-pressed',String(!!state.lane))
+    const onlyUnread = state.lane==='unread'
+    focus.append(el('span',onlyUnread?'bell':'signal'),title,el('small','',onlyUnread?unread.length:rows.length))
+    if (state.lane) focus.append(el('span','back','返回四列'))
+    head.append(focus)
+    if (lane==='done' && unread.length) {
+      const all = button('mark-all','全部已读',()=>markRead(unread,all))
+      all.title = '标记当前筛选范围内的 '+unread.length+' 个结果为已读'
+      head.append(all)
+    }
+  }
+  const cards = el('div','cards')
+  for (const r of rows) cards.append(card(r))
+  if (!rows.length) {
+    const blank = {needs:'暂无待处理任务',running:'暂无进行中的任务',waiting:'暂无等待或计划',done:'最近 24 小时暂无完成记录'}
+    const filtered = state.host!=='all' || state.source!=='all' || state.owner || state.query.trim()
+    cards.append(el('div','empty',state.lane==='unread'?'暂无未读结果':filtered?'暂无匹配任务':blank[lane]))
+  }
+  box.append(head,cards)
+  return box
+}
+function health() {
+  const errors = board?.problems.map(p=>p.label+' · '+(p.at?'数据过期 '+time(p.at):'数据缺失')+' ('+p.code+')') || []
+  if (lastError) errors.unshift(lastError)
+  if (board?.railNotice) errors.unshift(board.railNotice)
+  if (board && Date.now()-board.at>90000) errors.unshift('数据已过期，请刷新')
+  $('issues').textContent = errors.join('\n')
+  $('issues').hidden = !errors.length
+}
+function render() {
+  if (!board) return
+  hosts = new Map(board.hosts.map(h=>[h.id,{...h,short:h.id==='local'?'本机':h.name}]))
+  if (state.host!=='all' && !hosts.has(state.host)) state.host='all'
+  const scope = directoryFor(board,state)
+  if (state.owner && !scope.owners.has(state.owner)) state.owner = null
+  const {groups,counts,quiet,unread} = select(board,state,reading)
+  controls({...counts,unread:unread.length})
+  nav.render(state,scope)
+  const focused = document.activeElement
+  const prior = focused.closest('.card')?.dataset.rowId
+  const heading = focused.closest('.lane-title')?.closest('.lane')?.dataset.lane
+  const grid = el('div',state.lane ? 'grid single' : 'grid')
+  grid.append(...groups.map(column=>group(column,unread)))
+  $('board').replaceChildren(grid)
+  $('quiet').hidden = !quiet.length || !!state.lane
+  const expanded = state.quiet
+  $('quiet').textContent = (expanded?'收起':'展开')+'静默工作区 '+quiet.length
+  $('quiet').setAttribute('aria-expanded',String(expanded))
+  if (expanded && !$('quiet').hidden) $('board').append(group({lane:'quiet',title:lanes.quiet,rows:quiet}))
+  if (prior) cardFor(prior)?.querySelector('.'+focused.className)?.focus({preventScroll:true})
+  if (heading) grid.querySelector('.'+heading+' .lane-title')?.focus({preventScroll:true})
+  $('updated').textContent = time(board.at)+' 更新'
+  health()
+  syncDetail()
+}
+
+async function fetchBoard(refresh=false) {
+  if (loading) { pendingLoad = true; return }
+  loading = true
+  $('refresh').disabled = true
+  try {
+    board = await request('snapshot',{refresh,mode:state.mode})
+    lastError = ''
+    render()
+  } catch(error) {
+    lastError = (board?'数据过期':'数据缺失')+' · '+error.message
+    if (!board) $('board').textContent='点击刷新重试'
+    health()
+    syncDetail()
+  } finally {
+    loading = false
+    $('refresh').disabled = false
+    if (pendingLoad) {pendingLoad = false; void fetchBoard()}
+  }
+}
+
+function feedback(text,error=false,sync=false) {
+  $('feedback').classList.toggle('error',error)
+  $('feedback').classList.toggle('sync',sync)
+  $('feedback').textContent = text
+}
+
+function updatePreview(row) {
+  $('drawer').className = row.lane
+  $('stamp').textContent = relative(row.at)
+  $('stamp').title = row.at ? fullTime(row.at) : ''
+  $('schedule').replaceChildren()
+  if (row.lane==='waiting' && !row.replied) $('schedule').append(startTime(row.schedule,false))
+  const notes = {needs:'待你确认',running:'最新进展',waiting:'等待原因与计划',done:'完成结果'}
+  const content = [detail.detail,$('description').textContent,detail.context,...detail.choices.map(d=>d.question)]
+  $('progress').hidden = !row.note || content.some(text=>text?.includes(row.note))
+  $('noteLabel').textContent = notes[row.lane] || ''
+  linkedText($('note'),row.note)
+}
+
+function pendingAnswers() {
+  return unansweredChoices(detail.choices,detail.receipts).map(index=>({
+    index,picks:[...detail.picks[index]]
+  }))
+}
+
+function syncCombined(locked,hidden) {
+  const answers = detail.grouped && !hidden ? pendingAnswers() : []
+  $('combined').hidden = !answers.length
+  $('recipient').textContent = answers.length ? '自由回复（单独发送）' : '自由回复'
+  if (!answers.length) return
+  const count = answers.filter(answer=>answer.picks.length).length
+  $('answerCount').textContent = '已选 '+count+'/'+answers.length+' 项'+(count && !sending ? ' · 未发送' : '')
+  $('submitAll').disabled = locked || count!==answers.length
+  $('submitAll').textContent = answers.length>1 ? '一起提交' : '提交所选'
+}
+
+function syncDetail() {
+  if (!selected || !detail) return
+  const row = board.rows.find(r=>r.id===selected.id)
+  const sameVersion = row && row.at===selected.at && row.revision===detail.revision
+  const accepted = fullyReplied(detail.choices,detail.receipts)
+  const waiting = row?.lane==='waiting' && row.replied
+  const stale = !sameVersion || (row.lane!==selected.lane && !waiting)
+  if (stale && row && (waiting || accepted) && !sending && !$('reply').value) {
+    void openDetail(row)
+    return
+  }
+  const answered = waiting || (sameVersion && row.awaitingAnswer && accepted)
+  if (sameVersion && detail.preview!==row) {
+    updatePreview(row)
+    detail.preview = row
+  }
+  if (row) {
+    $('phase').className = answered ? 'waiting' : row.lane
+    $('phase').textContent = answered ? '已回复' : lanes[row.lane]
+  }
+  const blocked = stale || !!lastError || board.problems.length>0 || Date.now()-board.at>90000
+  if (!blocked && $('feedback').classList.contains('sync')) feedback('')
+  const locked = blocked || sending || !!detail.receipts.manual
+  $('jump').hidden = stale || !row?.jump
+  updateReading()
+  for (const b of $('children').querySelectorAll('button')) b.disabled = stale
+  $('compose').hidden = !selected.canReply || ((accepted || waiting) && !$('reply').value)
+  $('send').disabled = locked || !$('reply').value.trim()
+  $('reply').readOnly = locked
+  syncCombined(locked,stale || answered || !!detail.receipts.manual)
+  for (const [index,section] of [...$('choices').children].entries()) {
+    const receipt = detail.receipts[index]
+    const disabled = locked || !detail.available || !selected.canReply || !!receipt
+    const guide = section.querySelector('.guide')
+    const replied = receipt==='accepted' || detail.receipts.manual==='accepted' || (sameVersion && row.replied)
+    if (replied) guide.textContent = answered && detail.choices.length===1 ? '原会话已接收，等待处理' : '已回复'
+    else if (stale) guide.textContent = '任务已更新，请重新打开详情'
+    else if (receipt==='unknown') guide.textContent = '送达待核对，请查看原会话'
+    else if (receipt==='failed') guide.textContent = '提交失败，请重新打开详情核对'
+    for (const b of section.querySelectorAll('button')) {
+      b.hidden = replied || stale
+      b.disabled = disabled || (b.classList.contains('submit-picks') && !section.querySelector('[aria-pressed=true]'))
+    }
+  }
+  if (stale && selected.lane==='done') {
+    feedback('任务已更新，请重新打开详情',true,true)
+    return
+  }
+  if (blocked && !sending && selected.lane!=='done') {
+    const received = Object.values(detail.receipts).includes('accepted')
+    if (stale && (received || waiting)) {
+      feedback(row?.lane==='needs' ? '任务有新的待处理内容，请重新打开详情' : '原会话已接收，任务已更新',false,true)
+      return
+    }
+    feedback(stale?'任务已更新，请重新打开详情':'数据不完整，请刷新后再答复',true,true)
+  }
+}
+
+function decision(d,index) {
+  const section = el('section','decision')
+  const available = selected.canReply && detail.available && d.replies.length>0
+  const immediate = !d.multi && !detail.grouped
+  let guide = d.multi ? '可多选，选好后一次提交' : '点击选项，直接答复原会话'
+  if (detail.grouped) guide = d.multi ? '可多选' : '单选'
+  if (!available) guide = d.replies.length ? '请在原会话核对并作答' : '请用文字回复'
+  section.append(linkedText(el('h3','question'),d.question),el('p','guide',guide))
+  const options = el('div','options')
+  section.append(options)
+  const picks = detail.picks[index]
+  for (const [i,option] of d.replies.entries()) {
+    const b = button('option','',event=>{
+      if (!event.isTrusted || b.disabled || sending) return
+      if (immediate) return submit({choice:{index,picks:[i]}})
+      if (picks.has(i)) picks.delete(i)
+      else {
+        if (!d.multi) picks.clear()
+        picks.add(i)
+      }
+      for (const [j,optionButton] of section.querySelectorAll('.option').entries()) {
+        active(optionButton,picks.has(j))
+        optionButton.querySelector('b').textContent = picks.has(j) ? '✓' : j+1
+      }
+      syncDetail()
+    })
+    const label = linkedText(el('span',''),option.label)
+    if (option.recommended) label.append(el('em','','推荐'))
+    if (option.detail) label.append(linkedText(el('small',''),option.detail))
+    const icon = el('b','',i+1)
+    icon.setAttribute('aria-hidden','true')
+    if (!immediate) {
+      active(b,false)
+      b.classList.toggle('single',!d.multi)
+    }
+    // An option can submit immediately. Keep its links outside the button.
+    const line = el('div','option-row')
+    label.id = 'answer-'+index+'-'+i
+    b.setAttribute('aria-labelledby',label.id)
+    b.append(icon)
+    line.append(b,label)
+    options.append(line)
+  }
+  if (d.multi && available && !detail.grouped) {
+    section.append(button('submit-picks primary','提交所选',event=>{
+      if (event.isTrusted && picks.size) void submit({choice:{index,picks:[...picks]}})
+    }))
+  }
+  return section
+}
+
+function displayDetail(r,data) {
+  detail = data
+  data.grouped = r.canReply && data.available && unansweredChoices(data.choices,data.receipts).length>1
+  data.picks = data.choices.map(()=>new Set())
+  const context = $('context')
+  if (data.context?.length>170 && data.choices.length) {
+    const more = el('details','')
+    more.open = true
+    more.append(el('summary','','查看问题背景'),linkedText(el('div',''),data.context))
+    context.replaceChildren(more)
+  } else linkedText(context,data.context)
+  const ask = !!data.choices.length || !!data.images
+  $('askCard').classList.toggle('ask',ask)
+  $('askAuthor').hidden = !ask
+  if (ask) {
+    $('meta').textContent = [hosts.get(r.host).name,r.number && '#'+r.number].filter(Boolean).join(' · ')
+    const stamp = el('time','',time(data.askedAt || r.at).slice(0,5))
+    stamp.title = fullTime(data.askedAt || r.at)
+    $('askAuthor').replaceChildren(el('strong','',r.owner),stamp)
+  }
+  void displayImages(r,data,api)
+  $('choices').replaceChildren(...data.choices.map(decision))
+  const replyCount = data.choices.length===1 && !data.choices[0].multi ? data.choices[0].replies.length : 0
+  $('compose').classList.toggle('other',replyCount>0)
+  $('compose').dataset.number = replyCount ? replyCount+1 : ''
+  $('reply').placeholder = replyCount ? '其他…' : '写下你的回复…'
+  $('jump').textContent = (r.host==='local'?'':'配对主机 · ')+(data.target==='chat'?'原会话 ↗':'工作区 ↗')
+  const description = data.detail || (r.context!==data.context ? r.context : '')
+  linkedText($('description'),description)
+  $('background').hidden = !description
+  $('background').open = !data.choices.length
+  linkedText($('criteria'),data.criteria)
+  $('completion').hidden = !data.criteria || data.criteria===description
+  $('completion').open = !data.choices.length && !description
+  if (data.children?.length) $('children').append(el('h3','','关联任务'))
+  for (const [index,c] of (data.children || []).entries()) {
+    const line = el('div','')
+    line.append(linkedText(el('span',''),short[c.lane]+' · '+c.title))
+    if (c.jump) {
+      const b = button('','打开 ↗',()=>action('jump',{id:r.id,child:index},b))
+      line.append(b)
+    }
+    $('children').append(line)
+  }
+  if (data.receipts.manual) feedback(data.receipts.manual==='accepted'?'已提交到原会话':'请在原会话核对送达情况')
+  syncDetail()
+  const visibleLinks = new Set([...$('askCard').querySelectorAll('a')].map(a=>a.href))
+  for (const url of new Set((data.urls || []).map(webAddress))) {
+    if (url && !visibleLinks.has(url)) $('links').append(linkedText(el('div',''),url))
+  }
+}
+
+function cardFor(id) {
+  return [...$('board').querySelectorAll('.card')].find(node=>node.dataset.rowId===id)
+}
+
+function draftKey(row) {
+  return JSON.stringify([row.id,row.revision || row.at])
+}
+
+function closeDetail(restoreFocus=true) {
+  if (!selected) return
+  clearImages()
+  const card = $('board').querySelector('.card[aria-current=true]')
+  card?.removeAttribute('aria-current')
+  $('drawer').hidden = true
+  selected = null
+  detail = null
+  $('reply').value = ''
+  if (reading.length) {
+    reading = []
+    render()
+  }
+  if (restoreFocus) {
+    const current = card && cardFor(card.dataset.rowId)
+    const trigger = current?.querySelector('.'+triggerClass) || current?.querySelector('.title') || $('board')
+    trigger.focus({preventScroll:true})
+  }
+}
+
+function showDetail(r,trigger) {
+  const drawer = $('drawer')
+  const card = cardFor(r.id)
+  $('board').querySelector('.card[aria-current=true]')?.removeAttribute('aria-current')
+  card?.setAttribute('aria-current','true')
+  if (trigger) triggerClass = trigger.className
+  drawer.className = r.lane
+  drawer.hidden = false
+  drawer.querySelector('.sheet').scrollTop = 0
+  if (trigger?.matches(':focus-visible')) $('close').focus({preventScroll:true})
+}
+
+async function openDetail(r,trigger,stepping=false) {
+  if (!stepping) {
+    reading = r.lane==='done' && !r.read ? select(board,state).unread : []
+  }
+  // The same card may be opened twice while its first request is still in flight.
+  const selection = {...r}
+  selected = selection
+  detail = null
+  clearImages()
+  $('links').replaceChildren()
+  $('askCard').classList.remove('ask')
+  $('askAuthor').hidden = true
+  $('phase').className = r.lane
+  $('phase').textContent = r.replied && r.lane==='waiting' ? '已回复' : lanes[r.lane]
+  $('stamp').textContent = relative(r.at)
+  $('stamp').title = r.at ? fullTime(r.at) : ''
+  $('meta').textContent = [hosts.get(r.host).name,r.owner,r.number && '#'+r.number].filter(Boolean).join(' · ')
+  $('schedule').replaceChildren()
+  linkedText($('title'),r.title)
+  feedback('')
+  $('context').textContent = '正在读取…'
+  $('children').replaceChildren()
+  $('choices').replaceChildren()
+  for (const id of ['combined','compose','background','completion','reading','jump','progress']) $(id).hidden = true
+  $('reply').value = drafts.get(draftKey(r)) || ''
+  showDetail(r,trigger)
+  try {
+    const data = await request('detail',{id:r.id})
+    if (selected!==selection) return
+    if (data.at!==r.at || data.revision!==r.revision) throw new Error('任务已变化，请重新打开')
+    displayDetail(r,data)
+    if (r.lane==='done' && !r.read && data.lane==='done') {
+      await markRead([r],null,selection)
+    }
+  } catch(error) {
+    if (selected===selection) $('context').textContent=error.message
+  }
+}
+
+async function submit(answer) {
+  if (!detail || sending) return
+  const current = detail
+  const row = selected
+  const keys = answer.answers?.map(a=>a.index) ?? [answer.choice?.index ?? 'manual']
+  const manual = keys[0]==='manual'
+  sending = true
+  syncDetail()
+  feedback('正在提交…')
+  try {
+    const result = await request('reply',{id:row.id,at:row.at,version:current.version,
+      revision:current.revision,...answer,confirm:true})
+    for (const key of keys) current.receipts[key] = 'accepted'
+    if (manual) drafts.delete(draftKey(row))
+    if (selected && draftKey(selected)===draftKey(row)) {
+      if (detail && detail!==current) {
+        for (const key of keys) detail.receipts[key] = 'accepted'
+      }
+      if (manual) $('reply').value = ''
+      feedback(result)
+    } else message(row.title+' · '+result)
+  } catch(error) {
+    if (detail===current) {
+      for (const key of keys) current.receipts[key] ??= 'failed'
+      feedback(error.message,true)
+    } else message(row.title+' · '+error.message)
+  } finally {
+    sending = false
+    syncDetail()
+    void fetchBoard()
+  }
+}
+
+$('submitAll').onclick = event=>{
+  if (!event.isTrusted || !detail?.grouped || $('combined').hidden || $('submitAll').disabled) return
+  void submit({answers:pendingAnswers()})
+}
+
+function sendReply(event) {
+  if (!event.isTrusted || $('send').disabled) return
+  const text = $('reply').value.trim()
+  if (text) void submit({text})
+}
+$('send').onclick = sendReply
+$('reply').onkeydown = event=>{
+  if (event.key!=='Enter' || event.shiftKey || event.isComposing || event.keyCode===229) return
+  event.preventDefault()
+  if (!event.repeat) sendReply(event)
+}
+async function markRead(rows,control,origin) {
+  if (control) {
+    control.disabled = true
+    closeDetail(false)
+  }
+  try {
+    await request('mark',{rows:rows.map(({id,at})=>({id,at}))})
+    await fetchBoard()
+  } catch(error) {
+    message('已读状态保存失败 · '+error.message,origin)
+  } finally {
+    if (control) control.disabled = false
+  }
+}
+
+function updateReading() {
+  const current = new Map(board.rows.filter(r=>r.lane==='done').map(r=>[r.id,r]))
+  reading = reading.filter(r=>current.get(r.id)?.at===r.at)
+  const index = reading.findIndex(r=>r.id===selected.id && r.at===selected.at)
+  $('reading').hidden = index<0 || reading.length<2
+  $('position').textContent = (index+1)+' / '+reading.length
+  for (const [id,offset] of [['prevResult',-1],['nextResult',1]]) {
+    const row = reading[index+offset]
+    $(id).disabled = !row
+    $(id).onclick = row ? ()=>openDetail(current.get(row.id),null,true) : null
+  }
+}
+$('reply').oninput = ()=>{
+  const key = draftKey(selected)
+  if ($('reply').value) drafts.set(key,$('reply').value)
+  else drafts.delete(key)
+  syncDetail()
+}
+$('jump').onclick = ()=>action('jump',{id:selected.id},$('jump'))
+$('close').onclick = ()=>closeDetail()
+document.addEventListener('keydown',event=>{
+  if (event.isComposing || event.defaultPrevented || event.target.matches('input,select')) return
+  if (event.key==='Escape' && (selected || state.lane)) {
+    event.preventDefault()
+    if (selected) closeDetail()
+    else change({lane:''})
+  } else if (!$('reading').hidden && !event.altKey && !event.metaKey && !event.ctrlKey &&
+             ['ArrowLeft','ArrowRight'].includes(event.key)) {
+    event.preventDefault()
+    $(event.key==='ArrowLeft'?'prevResult':'nextResult').click()
+  }
+})
+document.addEventListener('click',event=>{
+  if (!event.target.closest('#drawer,.card,#sidebar,button,input,select,label')) closeDetail()
+})
+$('wide').hidden = editor
+$('wide').onclick = ()=>action('wide',null,$('wide'))
+$('refresh').onclick = ()=>fetchBoard(true)
+$('search').oninput = e=>change({query:e.target.value,quiet:!!e.target.value.trim()})
+$('density').onclick = ()=>change({row:!state.row})
+$('quiet').onclick = ()=>{
+  if (selected?.lane==='quiet') closeDetail(false)
+  state.quiet = !state.quiet
+  render()
+  if (state.quiet) document.querySelector('.lane.quiet')?.scrollIntoView()
+}
+for (const b of $('mode').children) b.onclick = ()=>switchMode(b.dataset.mode)
+if (editor) api.document.get().catch(e=>message(e.message))
+api.plugin.on('updated',()=>fetchBoard())
+api.plugin.on('reply-state',data=>{
+  if (!detail || selected.id!==data.id || detail.revision!==data.revision) return
+  if (data.receipts) Object.assign(detail.receipts,data.receipts)
+  else detail.receipts[data.key] = data.status
+  syncDetail()
+})
+setInterval(()=>{
+  health()
+  syncDetail()
+  if (!board || Date.now()-board.at>60000) void fetchBoard()
+},30000)
+void fetchBoard()

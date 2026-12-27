@@ -1,0 +1,277 @@
+import {createHash} from 'node:crypto'
+import {day} from './sources.mjs'
+import {itemText,agentText,specificTitle,questionNote} from './card-text.mjs'
+import {fullyReplied} from './panel/filter.js'
+
+const lanes = {needs_you:'needs', in_progress:'running', planned:'waiting', waiting:'waiting', done:'done'}
+const agentLanes = {working:'running', blocked:'needs', waiting:'needs', done:'done'}
+const rank = ['needs','running','waiting','done','quiet']
+const describe = value => typeof value === 'string' ? value : value?.text || value?.question || ''
+const sid = value => value?.replace(/^(chat:)?(orca_session_id:|structured:)/, '')
+const recent = (at, now) => at && at >= now - day && at <= now + 60000
+
+export function questionDetails(item) {
+  const q = item.question
+  const decisions = q?.decisions || []
+  const choices = decisions.map(d=>({
+    question:d.question, multi:d.multi===true,
+    replies:(d.replies || []).map(r=>({label:r.label,detail:r.detail || '',recommended:r.recommended===true}))
+  }))
+  // Orca serializes the context, prompts and option list together in text.
+  let context = describe(q) || q?.gist || ''
+  if (choices.length) {
+    const prompt = (choices.length>1 ? '1. ' : '') + choices[0].question
+    const start = ('\n'+context).lastIndexOf('\n'+prompt)
+    context = start>=0 ? context.slice(0,start).trim() : q.gist || ''
+  }
+  const event = q?.eventId || null
+  const available = Boolean(event && item.status==='needs_you' && !q.partiallyAnswered &&
+    (!item.waitingAsk || item.waitingAsk===event))
+  const revision = createHash('sha256').update(JSON.stringify([
+    item.uid,item.version,item.chat?.id,item.owner.botId,item.status,event,available,choices,context
+  ])).digest('hex')
+  return {event,available,revision,choices,context,askedAt:q?.asked?.at || null,
+    images:Array.isArray(q?.images) ? q.images : []}
+}
+
+function workspaceIndex({host,spaces,trees,projects,agents}, now) {
+  const byId = new Map()
+  const byPath = new Map()
+  const rows = []
+  function add(space) {
+    rows.push(space)
+    byId.set(space.id,space)
+    if (space.path) byPath.set(space.path,space)
+  }
+  for (const space of spaces) add({...space, sdk:true})
+  const names = new Map(projects.map(p=>[p.id,p.displayName]))
+  for (const tree of trees) {
+    if (tree.isArchived) continue
+    const match = byId.get(tree.id) || byId.get('identity:' + tree.identity?.key) || byPath.get(tree.path)
+    if (match) {
+      byId.set(tree.id,match)
+      continue
+    }
+    add({id:tree.id, name:tree.displayName || tree.branch || tree.path.split('/').pop(),
+      project:names.get(tree.projectId), status:{lastActivityAt:tree.lastActivityAt}})
+  }
+  for (const a of agents) {
+    if (!a.worktreeId || byId.has(a.worktreeId)) continue
+    if (a.state==='done' && !recent(a.updatedAt,now)) continue
+    add({id:a.worktreeId,name:a.workspace,project:a.repo})
+  }
+  for (const space of rows) {
+    if (space.sdk) space.jump = {kind:'workspace',id:space.id}
+    else if (space.id.includes('::') && host.id !== 'local') space.jump = {kind:'remote',id:space.id}
+  }
+  return {rows,byId}
+}
+
+function nextStart(item,times,now) {
+  // The scheduler can advance nextRunAt partway through the due minute.
+  const minute = Math.floor(now/60000)*60000
+  let start = null
+  for (const link of item.links || []) {
+    if (link.kind!=='automation' || link.active===false) continue
+    if (times===null) return {unavailable:true}
+    const at = times?.get(link.ref)
+    if (at>=minute && (start===null || at<start)) start = at
+  }
+  return {at:start,due:start!==null && start<=now}
+}
+
+function nativeTurn(host, agent, session) {
+  if (host.id!=='local' || agent.kind!=='chat' || !session ||
+      agent.hostId && agent.hostId!=='local' ||
+      !agent.paneKey?.startsWith('structured-agent-session-'+session+':')) return
+  return {key:agent.paneKey, at:agent.updatedAt}
+}
+
+function hostRows(source, now, retained) {
+  const {host,bots,items,workers,agents} = source
+  const {rows,byId} = workspaceIndex(source,now)
+  const result = []
+  const used = new Set()
+  const botIds = new Map(bots.map(b=>[b.name,b.id]))
+  const chats = new Map((source.chats || []).map(c=>[c.id,c]))
+  const endpoints = new Map(workers.filter(w=>w.endpoint?.startsWith('structured:'))
+    .map(w=>[w.dispatch,sid(w.endpoint)]))
+  const linked = new Map()
+  const uniqueItems = new Map(items.map(item => [item.uid,item]))
+  for (const item of uniqueItems.values()) {
+    let lane = lanes[item.status]
+    const at = lane === 'done' ? item.closedAt : item.lastActivityAt || item.updatedAt
+    if (!lane || (lane === 'done' && !recent(at,now) && retained[host.id+'/item/'+item.uid]?.at!==at)) continue
+    if (lane !== 'done' && item.assignee?.kind === 'user') lane = 'needs'
+    const session = sid(item.chat?.id)
+    const owner = item.owner.name
+    const folder = rows.find(s=>s.id.startsWith('folder:') && s.name===owner)
+    const question = questionDetails(item)
+    const task = {
+      id:host.id + '/item/' + item.uid, host:host.id, lane, at, owner, source:'bot',
+      ...itemText(item,lane,owner), number:item.number,
+      version:item.version, uid:item.uid, session, canReply:Boolean(session && lane !== 'done'),
+      jump:session ? {kind:'chat',bot:item.owner.botId,session} : folder?.jump,
+      hint:({planned:'计划',waiting:'等待',needs_you:'需回复'})[item.status],
+      schedule:lane==='waiting' ? nextStart(item,source.times,now) : null,
+      question, choices:question.choices,
+      urls:(item.links || []).filter(link=>link.kind==='url').map(link=>link.ref),
+      awaitingAnswer:question.available && item.assignee?.kind!=='user',
+      detail:[describe(item.wait),item.description,item.closeNote]
+        .filter(text=>text && text!==question.context && text!==item.title).join('\n\n'),
+      criteria:item.doneMeans || '',
+      children:[]
+    }
+    result.push(task)
+    if (session && (!linked.has(session) || linked.get(session).at < at)) linked.set(session,task)
+    for (const link of item.links || []) {
+      if (link.kind !== 'dispatch') continue
+      for (const ref of [link.ref,link.latest]) {
+        const endpoint = endpoints.get(ref)
+        if (endpoint) linked.set(endpoint,task)
+      }
+    }
+  }
+
+  const uniqueAgents = new Map()
+  for (const a of agents) {
+    const key = sid(a.orcaSessionId) || a.paneKey
+    if (!key) continue
+    if (!uniqueAgents.has(key) || uniqueAgents.get(key).updatedAt < a.updatedAt) uniqueAgents.set(key,a)
+  }
+  for (const [key,a] of uniqueAgents) {
+    const space = byId.get(a.worktreeId)
+    const lane = agentLanes[a.state]
+    if (!lane || (lane === 'done' && !recent(a.updatedAt,now) &&
+        retained[host.id+'/agent/'+key]?.at!==a.updatedAt)) continue
+    if (space) used.add(space)
+    const session = sid(a.orcaSessionId)
+    const parent = linked.get(session)
+    const isBot = botIds.has(a.workspace) && a.worktreeId?.startsWith('folder:')
+    const owner = isBot ? a.workspace : a.repo || space?.project || a.workspace || a.agent
+    const chat = isBot && chats.get(session)
+    const text = agentText(a,owner,chat?.botId===botIds.get(a.workspace) ? chat : null,session)
+    const jump = isBot && session && a.kind === 'chat'
+      ? {kind:'chat',bot:botIds.get(a.workspace),session} : space?.jump
+    const native = lane==='done' ? nativeTurn(host,a,session) : undefined
+    if (parent && (parent.lane !== 'done' || lane === 'done')) {
+      if (parent.lane==='done' && session===parent.session && native) {
+        parent.native = native
+        parent.at = Math.max(parent.at,native.at)
+        if (a.lastAssistantMessage && !parent.detail.includes(a.lastAssistantMessage)) {
+          parent.detail = [a.lastAssistantMessage,parent.detail].filter(Boolean).join('\n\n')
+        }
+      }
+      if (session!==parent.session) {
+        parent.children.push({title:text.title,workspace:a.workspace,lane,jump})
+        if (parent.lane==='running' && lane==='running' && (!parent.noteAt || parent.noteAt<a.updatedAt)) {
+          const action = specificTitle(text.note || a.title,parent.title,parent.context,a.workspace,a.agent)
+          if (action) {
+            parent.note = action
+            parent.noteAt = a.updatedAt
+          }
+        }
+      }
+      if (lane === 'needs') parent.agentNeedsAction = true
+      if (lane === 'needs' && parent.lane !== 'needs') {
+        parent.lane = lane
+        parent.note = ''
+        parent.hint = 'Agent 待处理'
+      }
+      continue
+    }
+    result.push({
+      id:host.id + '/agent/' + key, host:host.id, lane, at:a.updatedAt, native, ...text,
+      owner, source:isBot ? 'bot':'project',
+      session, jump, canReply:Boolean(session && a.kind === 'chat' && lane !== 'done'),
+      hint:lane === 'needs' ? '待确认' : a.agent, workspace:a.workspace,
+      detail:[a.workspace, a.agent, a.lastAssistantMessage].filter(Boolean).join('\n\n')
+    })
+  }
+  for (const space of rows) {
+    if (used.has(space) || (space.id.startsWith('folder:') && botIds.has(space.name))) continue
+    const {state,lastActivityAt:at} = space.status || {}
+    let lane = ({working:'running',permission:'needs',done:'done'})[state] || 'quiet'
+    if (lane === 'done' && !recent(at,now)) lane = 'quiet'
+    result.push({id:host.id + '/space/' + space.id, host:host.id, lane, at:at || null,
+      title:space.name, owner:space.project || space.name, source:'project',
+      jump:space.jump, detail:[space.name,space.branch].filter(Boolean).join('\n')})
+  }
+  return result
+}
+
+function compareRows(a,b) {
+  if (a.lane!==b.lane) return rank.indexOf(a.lane)-rank.indexOf(b.lane)
+  if (a.lane==='waiting') {
+    const first = a.schedule?.at ?? Number.MAX_SAFE_INTEGER
+    const second = b.schedule?.at ?? Number.MAX_SAFE_INTEGER
+    if (first!==second) return first-second
+  }
+  return b.at-a.at
+}
+
+export function build({data,problems}, now = Date.now(), retained = {}) {
+  const hosts = data.map(d=>d.host)
+  const rows = data.flatMap(d=>hostRows(d,now,retained))
+  const ids = new Set(rows.map(r=>r.id))
+  for (const old of Object.values(retained)) {
+    if (old.lane==='done' && !ids.has(old.id) && hosts.some(h=>h.id===old.host)) {
+      rows.push({...old,archived:true})
+    }
+  }
+  rows.sort(compareRows)
+  const counts = Object.fromEntries(rank.map(lane=>[lane,rows.filter(r=>r.lane===lane).length]))
+  return {hosts,rows,counts,problems,at:now}
+}
+
+// A chat receipt belongs to the question event, even after unrelated item edits.
+export async function syncReplies(board,readReceipts) {
+  const pending = board.rows.filter(row=>row.awaitingAnswer && row.canReply && !row.replied)
+  const records = await Promise.all(pending.map(row=>readReceipts(row)))
+  for (const [index,row] of pending.entries()) {
+    const receipts = records[index]
+    if (!fullyReplied(row.choices,receipts)) {
+      if (receipts[0]==='accepted') {
+        const next = row.choices.find((_,i)=>receipts[i]!=='accepted')
+        row.note = questionNote(next?.question) || '还有问题待处理'
+      }
+      continue
+    }
+    row.replied = true
+    if (row.agentNeedsAction) {
+      row.hint = 'Agent 待处理'
+      row.note = '问题已回复，仍有 Agent 待处理'
+      continue
+    }
+    row.lane = 'waiting'
+    row.hint = '已回复'
+    row.note = '已回复，等待原会话处理'
+    board.counts.needs--
+    board.counts.waiting++
+  }
+  if (pending.length) board.rows.sort(compareRows)
+}
+
+export function summary(board, read) {
+  return {...board, rows:board.rows.map(row=>({
+    id:row.id,host:row.host,lane:row.lane,source:row.source,owner:row.owner,
+    title:row.title.slice(0,240),context:row.context || '',note:row.note || '',
+    at:row.at ?? null,hint:row.hint || '',number:row.number || null,
+    replied:!!row.replied,awaitingAnswer:!!row.awaitingAnswer && !row.agentNeedsAction,
+    schedule:row.lane==='waiting' ? row.schedule : null,
+    workspace:row.workspace || (row.children || []).map(c=>c.workspace).join(' '),
+    read:row.lane==='done' && read[row.id]===row.at,
+    jump:!!row.jump,canReply:!!row.canReply,revision:row.question?.revision || null
+  }))}
+}
+
+export function badge({counts,problems,at}) {
+  const warning = problems.length > 0
+  const numbers = counts.needs + ' 待我 · ' + counts.running + ' 进行中' +
+    (counts.unread==null ? '' : ' · '+counts.unread+' 未读')
+  return {id:'counts',visible:true,icon:warning?'warning':'layers',
+    text:numbers + (warning?' · 缺数':''),
+    tone:warning ? 'warning' : counts.needs ? 'danger' : 'neutral',
+    tooltip:['打开跨主机任务看板',numbers,new Date(at).toLocaleTimeString('zh-CN'),
+      ...problems.map(p=>p.label + (p.at?' 已过期':' 缺失'))].join(' · ').slice(0,256)}
+}

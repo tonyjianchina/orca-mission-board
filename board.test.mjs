@@ -1,0 +1,491 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdir,mkdtemp,writeFile,rm,realpath,symlink} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {dirname,join} from 'node:path'
+import {imageInfo,imageChunk,latestIllustration} from './attachments.mjs'
+import {build,summary,badge,syncReplies} from './model.mjs'
+import {collector,day} from './sources.mjs'
+import {initial,select,directoryFor,ownerKey,searchDirectory} from './panel/filter.js'
+import {navigate,replyHandler,showBoard} from './actions.mjs'
+
+const accepted = {status:'accepted',receipt:{orcaSessionId:'thread',requestId:'request'}}
+const now = 1798289000000
+const item = {uid:'unique',number:5,version:7,status:'needs_you',lastActivityAt:now,
+  chat:{id:'thread'},owner:{name:'测试',botId:'a'},title:'核对结果',
+  links:[{kind:'dispatch',ref:'dispatch'}]}
+const data = {host:{id:'local',name:'本机'},items:[item,item],bots:[item.owner],projects:[],
+  workers:[{dispatch:'dispatch',endpoint:'structured:worker'}],
+  trees:[{id:'repo::/a',path:'/a',displayName:'checkout',identity:{key:'one'}}],
+  spaces:[{id:'identity:one',path:'/a',status:{state:'working'},name:'checkout',project:'demo'},
+    {id:'folder:quiet',name:'quiet',status:{state:'inactive'}}],
+  agents:['worker','thread'].map(orcaSessionId=>({orcaSessionId,worktreeId:'repo::/a',
+    kind:'chat',workspace:'checkout',state:'working',updatedAt:now,title:'并行任务'}))}
+const remote = {...data,host:{id:'peer',name:'公司'},items:[{...item,status:'in_progress'}]}
+const board = build({data:[data,remote],problems:[]},now)
+
+test('详情按事件分片取图，快照和详情元数据不泄露路径，拒绝跨主机、过期和软链接',async t=>{
+  const root = await realpath(await mkdtemp(join(tmpdir(),'board-images-')))
+  t.after(()=>rm(root,{recursive:true,force:true}))
+  const path = join(root,'12345678-abcd-abcd-abcd-123456789abc','preview.jpg')
+  await mkdir(dirname(path))
+  const bytes = Buffer.alloc(1_100_000,42)
+  await writeFile(path,bytes)
+  const question = {eventId:'e10',images:[{path,name:'preview.jpg',bytes:bytes.length}]}
+  const snapshot = build({data:[{...data,items:[{...item,question}]}],problems:[]},now)
+  const row = snapshot.rows[0]
+  assert.ok(!JSON.stringify(summary(snapshot,{})).includes(path))
+  const info = imageInfo(row.question)
+  assert.deepEqual(info.names,['preview.jpg'])
+  assert.ok(!JSON.stringify(info).includes(path))
+  const input = {event:info.event,revision:row.question.revision,index:0,offset:0}
+  const first = await imageChunk(row,input,root)
+  assert.ok(JSON.stringify(first).length<1024*1024)
+  const second = await imageChunk(row,{...input,offset:first.next},root)
+  assert.equal(second.next,null)
+  assert.deepEqual(Buffer.from(first.data+second.data,'base64'),bytes)
+  await assert.rejects(imageChunk({...row,host:'peer'},input,root))
+  await assert.rejects(imageChunk(row,{...input,event:'e9'},root))
+  await assert.rejects(imageChunk(row,{...input,revision:'previous'},root))
+  await assert.rejects(imageChunk(row,{...input,index:1,path},root))
+  await symlink(path,path+'.jpg')
+  question.images[0].path = path+'.jpg'
+  await assert.rejects(imageChunk(row,input,root))
+})
+
+test('仅在没有待答提问时回看同一事项最近图文，排除历史答题选项',async ()=>{
+  const row = {...item,host:'local',status:'in_progress',question:null}
+  const images = [{name:'a.jpg',path:'/a.jpg',bytes:12}]
+  const ask = {context:'整站预览',questions:[{prompt:'发布？',options:[{label:'是'},{label:'否'}]}]}
+  const events = [
+    {kind:'commented',id:'e1',data:{images,text:'更早的图'}},
+    {kind:'commented',id:'e2',data:{images,ask,text:'整站预览\n发布？\n是\n否'}},
+    {kind:'commented',id:'e3',data:{text:'已回复'}}
+  ]
+  const run = async()=>({item:row,events})
+  assert.equal((await latestIllustration(row,run)).caption,'整站预览')
+  assert.equal(await latestIllustration({...row,question:{event:'e4'}},run),null)
+  assert.equal(await latestIllustration({...row,uid:'other'},run),null)
+  assert.equal(await latestIllustration({...row,host:'peer'},run),null)
+})
+
+test('同一派发、会话、工作区只计一次，主机间同号事项独立',()=>{
+  assert.deepEqual(board.counts,{needs:1,running:1,waiting:0,done:0,quiet:2})
+  assert.equal(board.rows[0].children.length,1)
+  assert.equal(badge(board).text,'1 待我 · 1 进行中')
+  const snapshot = summary(board,{})
+  assert.deepEqual(JSON.parse(JSON.stringify(snapshot)),snapshot)
+  assert.deepEqual(select(snapshot,initial).counts,{needs:1,running:1,waiting:0,done:0})
+})
+
+test('切换主机、来源、分组或搜索后保留四列，单独筛选状态和静默工作区仍可用',()=>{
+  const snapshot = summary(board,{})
+  const state = {...initial,host:'peer',source:'bot',query:'公司 核对'}
+  const view = select(snapshot,state)
+  assert.deepEqual(view.groups.map(group=>group.title),['待我处理','进行中','等待/计划','最近完成'])
+  assert.deepEqual(view.groups.map(group=>group.rows.length),[0,1,0,0])
+  assert.equal(view.groups[1].rows[0].host,'peer')
+  assert.deepEqual(select(snapshot,{...state,mode:'status'}),view)
+  assert.deepEqual(select(snapshot,{...state,query:'没有此结果'}).groups.map(g=>g.rows.length),[0,0,0,0])
+  assert.equal(select(snapshot,{...initial,source:'project',query:'quiet'}).quiet.length,2)
+  assert.equal(select(snapshot,{...initial,lane:'needs',query:'checkout'}).groups[0].rows.length,1)
+})
+
+test('全部主机按主机分层，单机按来源分层，跨主机与跨类型同名分组互不混入',()=>{
+  const snapshot = summary(board,{})
+  const project = {...snapshot.rows[0],id:'project-1',source:'project',lane:'done',read:true}
+  snapshot.rows.push(project)
+  const tree = directoryFor(snapshot,initial)
+  assert.deepEqual(tree.branches.map(b=>b.name),['本机','公司'])
+  assert.deepEqual(tree.hosts.map(h=>[h.needs,h.running]),[[1,0],[0,1]])
+  assert.equal(tree.total,3)
+  assert.equal(directoryFor(snapshot,{...initial,hideRead:true}).total,2)
+  const single = directoryFor(snapshot,{...initial,host:'local'})
+  assert.deepEqual(single.branches.map(b=>b.name),['Bot','项目'])
+  assert.deepEqual(single.branches.map(b=>b.children.length),[1,2])
+  const [match] = searchDirectory(tree.branches,'公司  bot 测试')
+  assert.equal(match.name,'公司')
+  assert.equal(match.children.length,1)
+  assert.equal(match.children[0].running,1)
+  assert.equal(searchDirectory(tree.branches,'本机 项目 测试')[0].children[0].id,ownerKey(project))
+  for (const row of snapshot.rows) {
+    const owner = ownerKey(row)
+    const result = select(snapshot,{...initial,owner})
+    assert.equal(result.groups.length,4)
+    assert.deepEqual([...result.groups.flatMap(g=>g.rows),...result.quiet],[row])
+  }
+  const filtered = directoryFor(snapshot,{...initial,source:'project'})
+  assert.deepEqual(filtered.hosts.map(h=>[h.needs,h.running]),[[0,0],[0,0]])
+  assert.ok(filtered.branches.every(b=>b.children.every(child=>child.source==='project')))
+  assert.equal(select(snapshot,{...initial,owner:ownerKey(project),hideRead:true}).counts.done,0)
+})
+
+test('24 小时按关闭时间筛选，已阅匹配本次完成，取消项排除',()=>{
+  const items = [0,day,day+1].map((age,i)=>({...item,status:'done',uid:String(i),closedAt:now-age}))
+  items.push({...item,status:'canceled'})
+  const b = build({data:[{...data,agents:[],spaces:[],trees:[],items}],problems:[]},now)
+  assert.equal(b.counts.done,2)
+  const first = b.rows[0]
+  const snapshot = summary(b,{[first.id]:first.at})
+  assert.equal(select(snapshot,{...initial,hideRead:true}).counts.done,1)
+  assert.equal(summary(b,{[first.id]:first.at-1}).rows[0].read,false)
+})
+
+test('阻塞的 Agent 要求人工确认，沉默和过期任务不计入进行中',()=>{
+  const agent = {...data.agents[0],state:'blocked'}
+  const b = build({data:[{...data,items:[],agents:[agent]}],problems:[]},now)
+  assert.equal(b.counts.needs,1)
+  assert.equal(b.counts.running,0)
+  assert.equal(b.counts.quiet,1)
+})
+
+test('数据源异常显示过期，首次缺失有明确标识，恢复后撤销提示',async()=>{
+  let down = true
+  const run = async (host,args) => {
+    if (args[0]==='host') return {hosts:[{kind:'local',id:'local'}]}
+    if (args[0]==='agent' && down) throw new Error('timeout')
+    return {agents:data.agents,worktrees:[],bots:[],workers:[]}
+  }
+  const read = collector({host:{call:async()=>({workspaces:[]})}},run)
+  assert.equal((await read()).problems[0].at,null)
+  down = false
+  assert.equal((await read()).problems.length,0)
+  down = true
+  const result = await read()
+  assert.ok(result.problems[0].at)
+  assert.equal(result.data[0].agents.length,2)
+  assert.equal(badge(build(result,now)).tone,'warning')
+})
+
+test('等待和计划按主机取最近有效排期，排期缺失与读取失败分开显示',async()=>{
+  const links = ['old','paused','inactive','repeat','once'].map(ref=>({
+    kind:'automation',ref,active:ref!=='inactive'
+  }))
+  const waiting = {...item,status:'waiting',links,wait:{at:now-1000}}
+  const planned = {...item,status:'planned',uid:'plan',links:[links.at(-1)]}
+  const pending = {...item,status:'waiting',uid:'pending',links:links.slice(0,3)}
+  const calls = []
+  let down = false
+  const run = async (host,args) => {
+    if (args[0]==='automations') {
+      calls.push(host)
+      if (down) throw new Error('timeout')
+      return {automations:[
+        {id:'old',enabled:true,nextRunAt:now-60000},
+        {id:'paused',enabled:false,nextRunAt:now+1},
+        {id:'inactive',enabled:true,nextRunAt:now+2},
+        {id:'repeat',enabled:true,nextRunAt:now+60000},
+        {id:'once',enabled:true,nextRunAt:null,once:{by:now+(host==='local'?120000:30000)}}
+      ]}
+    }
+    if (args[1]==='item') return {items:args.includes('done')?[]:[waiting,planned,pending]}
+    return {hosts:[{kind:'environment',id:'peer'}],bots:[{id:'a'}],
+      agents:[],worktrees:[],workers:[],projects:[]}
+  }
+  const read = collector({host:{call:async()=>({workspaces:[]})}},run)
+  const feed = await read()
+  const snapshot = summary(build(feed,now),{})
+  const schedule = id => snapshot.rows.find(row=>row.id===id).schedule
+  assert.deepEqual(calls.sort(),['local','peer'])
+  assert.equal(schedule('local/item/unique').at,now+60000)
+  assert.equal(schedule('peer/item/unique').at,now+30000)
+  assert.equal(schedule('local/item/plan').at,now+120000)
+  assert.equal(schedule('local/item/pending').at,null)
+  const due = build(feed,now+60001).rows.find(row=>row.id==='local/item/unique')
+  assert.deepEqual(due.schedule,{at:now+60000,due:true})
+  const later = build(feed,now+120000).rows.find(row=>row.id==='local/item/unique')
+  assert.equal(later.schedule.at,now+120000)
+  down = true
+  const failed = summary(build(await read(),now),{})
+  assert.deepEqual(failed.problems,[])
+  assert.equal(failed.rows.find(row=>row.id==='local/item/plan').schedule.unavailable,true)
+})
+
+test('等待列跨主机按开始时间升序，同一时间按最近更新排序，待定与读取失败置底',()=>{
+  function task(uid,status,age) {
+    return {...item,uid,status,lastActivityAt:now-age,links:[{kind:'automation',ref:uid}]}
+  }
+  const local = {...data,agents:[],spaces:[],trees:[],items:[
+    task('pending','planned',1),task('tomorrow','waiting',2),
+    task('early','waiting',50),task('same','planned',30),
+    task('older','in_progress',20),task('newer','in_progress',5)
+  ],times:new Map([['tomorrow',now+day],['early',now+60000],['same',now+60000]])}
+  const peer = {...remote,agents:[],trees:[],spaces:[],items:[task('unknown','waiting',3)],times:null}
+  const snapshot = summary(build({data:[local,peer],problems:[]},now),{})
+  const ids = rows=>rows.map(row=>row.id.split('/').at(-1))
+  const view = select(snapshot,initial)
+  assert.deepEqual(ids(view.groups[2].rows),['same','early','tomorrow','pending','unknown'])
+  assert.deepEqual(ids(view.groups[1].rows),['newer','older'])
+  const filtered = select(snapshot,{...initial,host:'local',lane:'waiting'})
+  assert.deepEqual(ids(filtered.groups[0].rows),['same','early','tomorrow','pending'])
+})
+
+test('跳转仅使用工作进程解析的会话、工作区、固定看板，独立主机路由',async()=>{
+  const calls = []
+  const run = async (...args)=>calls.push(args)
+  await showBoard(run)
+  await navigate(null,board.rows[1],null,run)
+  await navigate({host:{call:async (...args)=>{calls.push(args);return {opened:true}}}},board.rows[0],0,run)
+  assert.match(calls[0][1].at(-1),/任务看板\.orcaboard$/)
+  assert.deepEqual(calls[1],['peer',['bot','chats','open','thread','--bot','a','--focus']])
+  assert.deepEqual(calls[2],['workspace.open',{workspaceId:'identity:one'}])
+})
+
+test('未显示为标签页的 Bot 聊天通过归属和关闭状态复核，选项只供用户选择',async()=>{
+  const question = {eventId:'q1',decisions:[{question:'选哪个',replies:[{label:'方案甲',recommended:true},{label:'方案乙'}]}]}
+  const row = build({data:[{...data,items:[{...item,question}]}],problems:[]},now).rows[0]
+  assert.deepEqual(row.choices[0].replies.map(r=>r.label),['方案甲','方案乙'])
+  assert.equal(row.choices[0].replies[0].recommended,true)
+  let closed = true
+  const sent = []
+  const reply = replyHandler(async (host,args)=>{
+    if (args[1]==='item') return {item:{...item,question}}
+    if (args[1]==='show') return {kind:'chat',orcaSessionId:'thread',places:[]}
+    if (args[1]==='chats') return {chats:[{id:'thread',closed}]}
+    sent.push(args.at(-1))
+    return accepted
+  })
+  const input = {version:7,at:now,revision:row.question.revision,choice:{index:0,picks:[1]},confirm:true}
+  await assert.rejects(reply(row,input))
+  closed = false
+  await reply(row,input)
+  assert.deepEqual(sent,['关于事项 #5（问题 q1）\n选哪个 → 方案乙'])
+})
+
+test('隔离回复仅接受显式确认，防重复和过期版本，禁用自动代答',async()=>{
+  const sent = []
+  let version = item.version
+  const reply = replyHandler(async (host,args)=>{
+    if (args[0]==='bot') return {item:{...item,version}}
+    if (args[1]==='show') return {kind:'chat',orcaSessionId:'thread',places:[{kind:'chat'}]}
+    sent.push([host,args])
+    return accepted
+  })
+  const row = board.rows[0]
+  const input = {version:7,at:now,revision:row.question.revision,text:'测试回复',confirm:true}
+  await assert.rejects(reply(row,{...input,confirm:false}))
+  version++
+  await assert.rejects(reply(row,input))
+  assert.equal(sent.length,0)
+  version--
+  const results = await Promise.allSettled([reply(row,input),reply(row,input)])
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1)
+  await assert.rejects(reply(row,input))
+  assert.deepEqual(sent,[['local',['agent','send','orca_session_id:thread','关于事项 #5：测试回复']]])
+})
+
+const ask = {eventId:'q2',text:'本轮只检查预览。\n\n1. 要发布吗？\n   - 是\n   - 否\n\n2. 核对哪些端？\n   - 桌面\n   - 手机',
+  decisions:[
+    {question:'要发布吗？',replies:[{label:'是'},{label:'否'}]},
+    {question:'核对哪些端？',multi:true,replies:[{label:'桌面',detail:'含窄屏'},{label:'手机'}]}
+  ]}
+const original = {...item,question:ask,waitingAsk:'q2',doneMeans:'检查完成。'}
+function example(i=original) {
+  const row = build({data:[{...remote,items:[i]}],problems:[]},now).rows[0]
+  const input = {version:i.version,at:row.at,revision:row.question.revision,choice:{index:0,picks:[1]},confirm:true}
+  return {row,input}
+}
+
+function fixture() {
+  const sent = []
+  const storage = new Map()
+  const state = {item:original,result:accepted}
+  const run = async (host,args)=>{
+    assert.equal(host,'peer')
+    if (args[1]==='item') return {item:state.item}
+    if (args[1]==='show') return {kind:'chat',orcaSessionId:'thread',places:[{kind:'chat'}]}
+    sent.push(args)
+    return state.result
+  }
+  return {state,sent,storage,run,reply:replyHandler(run,storage)}
+}
+
+test('单击按原问题作答，多题独立防重，多选按原顺序一次发出，持久记录不存回答正文',async()=>{
+  const {row,input} = example()
+  assert.equal(row.question.context,'本轮只检查预览。')
+  assert.equal(row.detail,'')
+  assert.equal(row.criteria,original.doneMeans)
+  assert.equal(row.choices[1].replies[0].detail,'含窄屏')
+  const {state,sent,storage,run,reply} = fixture()
+  const res = await Promise.allSettled([reply(row,input),reply(row,input)])
+  assert.equal(res.filter(r=>r.status==='fulfilled').length,1)
+  const reloaded = replyHandler(run,storage)
+  state.item = {...original,version:9,lastActivityAt:now+10}
+  const updated = example(state.item)
+  await assert.rejects(reloaded(updated.row,updated.input),/已有提交/)
+  await reloaded(updated.row,{...updated.input,choice:{index:1,picks:[1,0]}})
+  assert.deepEqual(sent,[
+    ['agent','send','orca_session_id:thread','关于事项 #5（问题 q2）\n要发布吗？ → 否'],
+    ['agent','send','orca_session_id:thread','关于事项 #5（问题 q2）\n核对哪些端？ → 桌面、手机']
+  ])
+  assert.doesNotMatch(JSON.stringify([...storage]),/桌面|手机|发布/)
+})
+
+function combinedInput(row) {
+  return {version:row.version,at:row.at,revision:row.question.revision,confirm:true,
+    answers:[{index:1,picks:[1,0]},{index:0,picks:[1]}]}
+}
+
+test('同轮两道单选一起答复，排队也只发送一条消息，重载后两项均已回复',async()=>{
+  const {state,sent,storage,run,reply} = fixture()
+  const second = {...ask.decisions[1],multi:false}
+  state.item = {...original,question:{...ask,decisions:[ask.decisions[0],second]}}
+  state.result = {...accepted,receipt:{...accepted.receipt,delivery:'admitted_queued'}}
+  const {row} = example(state.item)
+  const input = combinedInput(row)
+  input.answers[0].picks = [0]
+  const results = await Promise.allSettled([reply(row,input),reply(row,input)])
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1)
+  assert.match(results.find(r=>r.status==='fulfilled').value,/排队/)
+  assert.deepEqual(sent,[['agent','send','orca_session_id:thread',
+    '关于事项 #5（问题 q2）\n要发布吗？ → 否\n核对哪些端？ → 桌面']])
+  const reloaded = replyHandler(run,storage)
+  assert.deepEqual(await reloaded.receipts(row),{0:'accepted',1:'accepted'})
+  assert.doesNotMatch(JSON.stringify([...storage]),/桌面|手机|发布/)
+  await assert.rejects(reloaded(row,input),/已有提交/)
+  const board = build({data:[{...remote,items:[state.item]}],problems:[]},now)
+  await syncReplies(board,reloaded.receipts)
+  assert.equal(board.counts.needs,0)
+  assert.equal(board.rows[0].replied,true)
+  assert.equal(board.rows[0].lane,'waiting')
+  const next = {...state.item,waitingAsk:'q3',question:{...ask,eventId:'q3',decisions:[second]}}
+  const fresh = build({data:[{...remote,items:[next]}],problems:[]},now)
+  await syncReplies(fresh,reloaded.receipts)
+  assert.equal(fresh.counts.needs,1)
+  assert.equal(sent.length,1)
+})
+
+test('一起提交按题目和选项原顺序组装，校验每一题后才允许发送',async()=>{
+  const {state,sent,storage,reply} = fixture()
+  const {row,input} = example()
+  const combined = combinedInput(row)
+  const [second,first] = combined.answers
+  for (const change of [
+    {confirm:false},{choice:input.choice},{text:'草稿'},{revision:'old'},{answers:null},
+    {answers:[]},{answers:[first]},{answers:[first,first]},{answers:[first,null]},
+    {answers:[first,,]},{answers:[first,{index:1,picks:Array(1)}]},
+    {answers:[first,{index:1,picks:[]}]},{answers:[first,{index:1,picks:[1,1]}]},
+    {answers:[first,{index:1,picks:[2]}]},{answers:[first,{index:'1',picks:[0]}]},
+    {answers:[second,{index:0,picks:[0,1]}]},{answers:[first,{index:2,picks:[0]}]}
+  ]) await assert.rejects(reply(row,{...combined,...change}))
+  state.item = {...original,question:{...ask,eventId:'q3'},waitingAsk:'q3'}
+  await assert.rejects(reply(row,combined))
+  assert.equal(sent.length,0)
+  assert.equal(storage.size,0)
+  state.item = original
+  await reply(row,combined)
+  assert.deepEqual(sent,[['agent','send','orca_session_id:thread',
+    '关于事项 #5（问题 q2）\n要发布吗？ → 否\n核对哪些端？ → 桌面、手机']])
+})
+
+test('旧回执只补发剩余选项，送达不明时整批防重',async()=>{
+  const {row,input} = example()
+  const combined = combinedInput(row)
+  const {reply,sent} = fixture()
+  await reply(row,input)
+  await assert.rejects(reply(row,combined),/已有提交/)
+  await reply(row,{...combined,answers:[combined.answers[0]]})
+  assert.deepEqual(await reply.receipts(row),{0:'accepted',1:'accepted'})
+  assert.equal(sent.length,2)
+  assert.doesNotMatch(sent[1][3],/要发布吗/)
+  const lost = fixture()
+  lost.state.result = null
+  await assert.rejects(lost.reply(row,combined),/未能确认/)
+  const reloaded = replyHandler(lost.run,lost.storage)
+  assert.deepEqual(await reloaded.receipts(row),{0:'unknown',1:'unknown'})
+  await assert.rejects(reloaded(row,combined),/已有提交/)
+  await assert.rejects(reloaded(row,input),/已有提交/)
+  assert.equal(lost.sent.length,1)
+})
+
+test('单题已接收后从待我移到等待，重载和事项更新后保留，新问题重新提醒',async()=>{
+  const {state,reply,storage,run,sent} = fixture()
+  const question = {...ask,decisions:ask.decisions.slice(0,1)}
+  state.item = {...original,question}
+  const {row,input} = example(state.item)
+  await reply(row,input)
+  const reloaded = replyHandler(run,storage)
+  const current = {...state.item,version:11,lastActivityAt:now+1}
+  const feed = {data:[{...remote,items:[current]}],problems:[]}
+  const snapshot = build(feed,now)
+  await syncReplies(snapshot,reloaded.receipts)
+  await syncReplies(snapshot,reloaded.receipts)
+  const view = summary(snapshot,{})
+  const task = view.rows.find(r=>r.number===5)
+  assert.equal(task.lane,'waiting')
+  assert.equal(task.replied,true)
+  assert.match(task.note,/已回复/)
+  assert.equal(task.schedule,null)
+  assert.equal(snapshot.counts.needs,0)
+  assert.equal(snapshot.counts.waiting,1)
+  assert.match(badge(snapshot).text,/^0 待我/)
+  assert.equal(select(view,initial).counts.needs,0)
+  assert.equal(sent.length,1)
+  for (const change of [
+    {question:{...question,eventId:'q3'},waitingAsk:'q3'},
+    {assignee:{kind:'user'}}, {status:'in_progress'}, {status:'done',closedAt:now}
+  ]) {
+    const next = build({data:[{...remote,items:[{...current,...change}]}],problems:[]},now)
+    await syncReplies(next,reloaded.receipts)
+    assert.equal(next.rows.find(r=>r.number===5).lane,({done:'done',in_progress:'running'})[change.status] || 'needs')
+  }
+})
+
+test('逐题确认所有回执，保留未知送达和关联任务的待处理提醒',async()=>{
+  const feed = {data:[{...remote,items:[original]}],problems:[]}
+  for (const receipts of [{},{0:'accepted'},{0:'accepted',1:'unknown'},{manual:'unknown'}]) {
+    const pending = build(feed,now)
+    await syncReplies(pending,async()=>receipts)
+    assert.equal(pending.counts.needs,1)
+    if (receipts[0]) assert.match(pending.rows[0].note,/核对哪些端/)
+  }
+  for (const receipts of [{0:'accepted',1:'accepted'},{manual:'accepted'}]) {
+    const answered = build(feed,now)
+    await syncReplies(answered,async()=>receipts)
+    assert.equal(answered.counts.needs,0)
+    assert.equal(answered.counts.waiting,1)
+  }
+  const agents = [{...remote.agents[0],state:'blocked'}]
+  const blocked = build({data:[{...remote,items:[original],agents}],problems:[]},now)
+  await syncReplies(blocked,async()=>({manual:'accepted'}))
+  assert.equal(blocked.counts.needs,1)
+  assert.equal(blocked.rows[0].hint,'Agent 待处理')
+})
+
+test('拒绝过期问题、换主、换会话、换选项、部分作答、陈旧版本和掺入草稿',async()=>{
+  const {row,input} = example()
+  const {state,sent,reply} = fixture()
+  const changes = [
+    {uid:'other'}, {number:10}, {owner:{botId:'other'}}, {chat:{id:'other'}},
+    {version:9}, {lastActivityAt:now+1}, {question:null}, {waitingAsk:'q3'},
+    {status:'done'}, {question:{...ask,eventId:'q3'}}, {question:{...ask,partiallyAnswered:true}},
+    {question:{...ask,decisions:[...ask.decisions].reverse()}}
+  ]
+  for (const change of changes) {
+    state.item = {...original,...change}
+    await assert.rejects(reply(row,input))
+  }
+  state.item = original
+  for (const change of [{confirm:false},{text:'手写草稿'},{revision:'old'},{choice:{index:0,picks:[0,1]}},
+    {choice:{index:1,picks:[1,1]}},{choice:{index:0,picks:[]}},{choice:{index:2,picks:[0]}},
+    {choice:{index:0,picks:['1']}},{choice:{index:0,picks:[2]}}]) {
+    await assert.rejects(reply(row,{...input,...change}))
+  }
+  assert.equal(sent.length,0)
+})
+
+test('不确定回执、错误会话和存储失败不会重复提交',async()=>{
+  for (const result of [null,{status:'rejected'}, {status:'accepted',receipt:{orcaSessionId:'other',requestId:'r'}}]) {
+    const {row,input} = example()
+    const {state,sent,storage,run,reply} = fixture()
+    state.result = result
+    await assert.rejects(reply(row,input),/未能确认/)
+    await assert.rejects(replyHandler(run,storage)(row,input),/已有提交/)
+    assert.equal(sent.length,1)
+  }
+  const {row,input} = example()
+  const {sent,storage,reply} = fixture()
+  storage.set = ()=>{throw new Error('storage')}
+  await assert.rejects(reply(row,input),/storage/)
+  assert.equal(sent.length,0)
+})

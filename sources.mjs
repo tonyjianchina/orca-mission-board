@@ -1,0 +1,185 @@
+import {execFile,execFileSync} from 'node:child_process'
+import {requestSubject,specificTitle} from './card-text.mjs'
+
+const binary = '/Applications/Orca.app/Contents/Resources/bin/orca'
+function localName() {
+  try {
+    const name = execFileSync('/bin/hostname',[],{encoding:'utf8',timeout:1000}).trim().replace(/\.local$/,'')
+    return name ? '本机 ' + name : '本机'
+  } catch {
+    return '本机'
+  }
+}
+const localHost = localName()
+export const day = 86400000
+
+// No shell, user-provided command names or caller-selected host flags.
+export function cli(host, args) {
+  const flags = host ? ['--environment', host] : []
+  return new Promise((resolve, reject) => {
+    execFile(binary, [...args, ...flags, '--json'], {
+      timeout: 9000, maxBuffer: 12 * 1024 * 1024
+    }, (error, out, err) => {
+      let reply
+      try { reply = JSON.parse(out || err) } catch { /* only return safe diagnostics */ }
+      if (!error && reply?.ok) return resolve(reply.result)
+      const code = reply?.error?.code || (error?.killed ? 'timeout' : error?.code || 'invalid_json')
+      reject(new Error(String(code)))
+    })
+  })
+}
+
+function pool(limit) {
+  let active = 0
+  const queue = []
+  return async fn => {
+    if (active >= limit) await new Promise(resolve => queue.push(resolve))
+    else active++
+    try { return await fn() }
+    finally {
+      if (queue.length) queue.shift()()
+      else active--
+    }
+  }
+}
+
+async function pages(fetch, key, stop = () => false) {
+  const rows = []
+  let cursor
+  for (let n = 0; n < 30; n++) {
+    const response = await fetch(cursor ? ['--cursor', cursor] : [])
+    const page = response[key]
+    if (!Array.isArray(page)) throw new Error('invalid_page')
+    rows.push(...page)
+    if (!response.nextCursor || stop(page)) return rows
+    cursor = response.nextCursor
+  }
+  throw new Error('page_limit')
+}
+
+function required(response, field) {
+  if (!Array.isArray(response?.[field])) throw new Error('invalid_response')
+  if (response.truncated || response.statusTruncated) throw new Error('truncated')
+  return response[field]
+}
+
+// Optional fallback for anonymous Bot sessions only. Keep chat bodies out of the
+// collector cache. A missing chat list should not disable actions on other rows.
+async function chatSubjects(query,bots,agents,items,workers) {
+  const botIds = new Map(bots.map(bot=>[bot.name,bot.id]))
+  const linked = new Set(items.filter(i=>i.status!=='done').map(i=>i.chat?.id))
+  const completed = new Set(items.filter(i=>i.status==='done').map(i=>i.chat?.id))
+  const refs = new Set(items.filter(i=>i.status!=='done').flatMap(i=>(i.links || []).flatMap(l=>[l.ref,l.latest])).filter(Boolean))
+  for (const w of workers) {
+    if (refs.has(w.dispatch)) linked.add(w.endpoint?.replace(/^structured:/,''))
+  }
+  const pending = new Map()
+  for (const a of agents) {
+    const botId = botIds.get(a.workspace)
+    if (!botId || a.kind!=='chat' || !a.worktreeId?.startsWith('folder:')) continue
+    if (!a.orcaSessionId || linked.has(a.orcaSessionId) || specificTitle(a.title,a.workspace,a.agent)) continue
+    if (a.state==='done' && (completed.has(a.orcaSessionId) || a.updatedAt < Date.now()-day)) continue
+    if (!pending.has(botId)) pending.set(botId,new Map())
+    const sessions = pending.get(botId)
+    sessions.set(a.orcaSessionId,Math.max(sessions.get(a.orcaSessionId) || 0,a.updatedAt))
+  }
+  const contexts = await Promise.all([...pending].map(async ([botId,sessions])=>{
+    try {
+      const chats = required(await query('bot','chats','--bot',botId),'chats')
+      return chats.filter(c=>!c.closed && sessions.has(c.id)).map(c=>({
+        id:c.id, botId, title:specificTitle(c.title),
+        subject:Math.abs(c.lastActivityAt-sessions.get(c.id)) < 60000 ? requestSubject(c.lastAsked) : ''
+      }))
+    } catch {
+      return []
+    }
+  }))
+  return contexts.flat()
+}
+
+// Read each host's schedule once. Keep automation prompts out of the board.
+async function scheduleTimes(query,items) {
+  const linked = items.some(item => ['waiting','planned'].includes(item.status) &&
+    item.links?.some(link => link.kind==='automation' && link.active!==false))
+  if (!linked) return new Map()
+  try {
+    const rules = required(await query('automations','list'),'automations')
+    const times = new Map()
+    for (const rule of rules) {
+      const at = rule.nextRunAt ?? rule.once?.by
+      if (rule.enabled && Number.isSafeInteger(at) && at>0 && at<=8640000000000000) {
+        times.set(rule.id,at)
+      }
+    }
+    return times
+  } catch {
+    // A schedule lookup failure should only affect the linked cards.
+    return null
+  }
+}
+
+export function collector(orca, run = cli) {
+  const cache = new Map()
+  const enqueue = pool(3)
+  return async function collect() {
+    const problems = []
+    const used = new Set()
+    async function read(key, label, fetch, ttl = 0) {
+      used.add(key)
+      const old = cache.get(key)
+      if (old && Date.now() - old.at < ttl) return old.data
+      try {
+        const data = await fetch()
+        cache.set(key, {at: Date.now(), data})
+        return data
+      } catch (error) {
+        problems.push({label, code: error.code || error.message, at: old?.at || null})
+        return old?.data || []
+      }
+    }
+    const [machines, spaces] = await Promise.all([
+      read('hosts', '主机目录', async () => required(await run(null, ['host','list']), 'hosts')),
+      read('workspace', '本机工作区', async () =>
+        required(await orca.host.call('workspace.list', {includeStatus:true}), 'workspaces'))
+    ])
+    const hosts = machines.filter(m => ['local','environment'].includes(m.kind))
+      .map(m => ({id:m.id, name:m.id === 'local' ? localHost : m.name}))
+    if (!hosts.some(h => h.id === 'local')) hosts.unshift({id:'local', name:localHost})
+
+    const data = await Promise.all(hosts.map(async host => {
+      const id = host.id
+      const query = (...args) => enqueue(() => run(id, args))
+      const load = (part, label, fn, ttl) => read(id + '/' + part, host.name + ' · ' + label, fn, ttl)
+      const list = async (key, ...args) => required(await query(...args), key)
+      const [bots, agents, trees, projects, workers] = await Promise.all([
+        load('bots', 'Bot 目录', async () => (await list('bots','bot','list')).filter(b => !b.server), 60000),
+        load('agents', 'Agent', () => list('agents','agent','list')),
+        load('trees', '项目工作区', () => list('worktrees','worktree','list','--limit','500'), 60000),
+        id === 'local' ? [] : load('projects','项目', () => list('projects','project','list'), 60000),
+        load('workers', '派发关联', async () => {
+          const rows = await pages(tail => query('orchestration','worker-list','--full','--limit','100',...tail),'workers')
+          return rows.map(w => ({dispatch:w.dispatchId, endpoint:w.resource?.endpointIncarnation}))
+        })
+      ])
+      const groups = await Promise.all(bots.map(async bot => {
+        const getItems = (closed) => pages(tail => query('bot','item','list','--bot',bot.id,
+          ...(closed ? ['--status','done','--limit','16'] : ['--limit','100']),...tail),
+          'items', page => closed && page.some(i => i.lastActivityAt < Date.now() - day))
+        const [open, done] = await Promise.all([
+          load(bot.id, bot.name, () => getItems(false)),
+          load(bot.id + '/done', bot.name + ' 完成记录', () => getItems(true))
+        ])
+        return [...done, ...open]
+      }))
+      const items = groups.flat()
+      const [chats,times] = await Promise.all([
+        chatSubjects(query,bots,agents,items,workers),
+        scheduleTimes(query,items)
+      ])
+      const sdk = spaces.filter(s => (s.hostId || 'local') === id || s.hostId === 'runtime:' + id)
+      return {host, bots, items, chats, times, agents, trees, projects, workers, spaces:sdk}
+    }))
+    for (const key of cache.keys()) if (!used.has(key)) cache.delete(key)
+    return {data, problems}
+  }
+}

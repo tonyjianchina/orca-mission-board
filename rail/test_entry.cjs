@@ -1,0 +1,126 @@
+// Component-level verification. The plugin IPC and workspace opening are
+// deliberately replaced by local spies; this never invokes the Orca CLI.
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const vm = require('node:vm')
+const root = process.env.BOARD_QA_ROOT || path.resolve(__dirname,'../.orca/qa')
+const load = require('node:module').createRequire(path.join(root, 'package.json'))
+const React = load('react')
+const {create,act} = load('react-test-renderer')
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
+const assets = path.resolve(process.env.BOARD_TEST_DIR,'received')
+assert.ok(assets.startsWith(path.resolve(process.env.BOARD_QA_ROOT || path.join(__dirname,'../.orca'))+path.sep))
+const files = fs.readdirSync(assets).filter(name => /^App-[\w-]+\.js$/.test(name))
+assert.equal(files.length,1)
+const source = fs.readFileSync(path.join(assets,files[0]),'utf8')
+
+// Exercise the actual Vite resolver from the bytes received over file:.
+const original = fs.readFileSync(path.join(path.dirname(assets),'baseline.js'),'utf8')
+const paths = JSON.parse(original.slice(original.indexOf('['),original.indexOf(']')+1))
+const indices = paths.map((_,i)=>i)
+const resolve = vm.runInNewContext(source.split('\n',1)[0]+'\n__vite__mapDeps')
+assert.deepEqual(Array.from(resolve(indices)),paths)
+assert.deepEqual(Array.from(resolve(indices.reverse())),[...paths].reverse())
+console.log('Verified dependency paths:',paths.length)
+
+// Match the accepted 1.4.323 components modulo bundler identifier names.
+const {code,bindings} = require('./rail-shape.cjs')(source,load)
+
+async function test(slots,menu) {
+  const {showBoard} = await import('../actions.mjs')
+  const {badge} = await import('../model.mjs')
+  const {railStatus} = await import('./lifecycle.mjs')
+  const state = (needs,active=true,unread) => ({
+    'local.mission-board':{counts:railStatus(
+      badge({counts:{needs,running:5,unread},at:1,problems:[]}),{active}
+    )}
+  })
+  const calls = []
+  let syncCount = 0
+  let notify,fail=false
+  const plugins = {
+    statusBarState:async()=>state(0),
+    onStatusBarChanged(fn) {
+      notify=fn
+      return ()=>{notify=null}
+    },
+    async invokeCommand(command) {
+      assert.equal(command.pluginKey,'local.mission-board')
+      if (command.commandId==='syncRead') {
+        syncCount++
+        assert.equal(command.args.turns.length,0)
+        return []
+      }
+      assert.equal(command.commandId,'showBoard')
+      if (fail) throw Error('isolated failure')
+      await showBoard(async (host,args)=>calls.push([host,...args]))
+    }
+  }
+  const nothing = ()=>null
+  const subscribe = ()=>()=>{}
+  const wrap = p=>p.children
+  const targets = ['tasks','automations','artifacts','plugins']
+  const errors = []
+  const context = {
+    Z:React, $:load('react/jsx-runtime'), Q:load('react/compiler-runtime'),
+    window:{api:{plugins}}, To:{error:msg=>errors.push(msg)},
+    Sp:()=>((_,fallback)=>fallback), K:Object.assign(fn=>fn(),{subscribe,getState:()=>({agentStatusByPaneKey:new Map()})}),
+    cU:()=>0, iU:1,aU:2,oU:4,sU:8,G:()=>false,jhe:null,Ahe:null,iB:null,
+    OS:()=>false,uB:()=>targets.join(','),dB:nothing,ZH:{subscribe},QH:nothing,
+    eU:{subscribe},tU:nothing,dH:()=>({dialog:null}),phe:()=>slots,
+    AS:targets,khe:nothing,Js:()=>false,r1:nothing,Ohe:nothing,$me:wrap,
+    em:nothing,um:nothing,dU:1.75,Ehe:nothing,bhe:nothing,
+    Es:(...args)=>args.filter(Boolean).join(' '), uU:'data-app-rail-item',
+    Cl:wrap,Gl:nothing,Zr:wrap,km:wrap,jm:wrap,Gp:()=>false,
+    fhe:row=>row.current,hU:()=>'Customize'
+  }
+  const hook = source.slice(source.indexOf('function useLocalMissionBoardRail('),
+                            source.lastIndexOf('/*mission-board:end*/')).trimEnd()
+  const globals = {}
+  for (const [before,after] of bindings) {
+    if (Object.hasOwn(context,before)) globals[after]=context[before]
+  }
+  const Rail = vm.runInNewContext(hook+'\n'+code,{window:context.window,setInterval,clearInterval,...globals})
+  let tree
+  await act(async()=>{tree=create(React.createElement(Rail,{listVisible:false}))})
+  const buttons = ()=>tree.root.findAllByType('button')
+  const ids = ()=>buttons().map(n=>n.props['data-app-rail-item'])
+  const tile = ()=>buttons().find(n=>n.props['data-app-rail-item']==='mission-board')
+  assert.deepEqual(ids().slice(-2),[menu,'mission-board'])
+  assert.equal(tile().findAllByType('span').length,0)
+  if (hook.includes('syncBoardReads')) {
+    await act(async()=>notify(state(0,true,3)))
+    assert.equal(syncCount,1)
+    assert.deepEqual(tile().findByType('span').children,['3'])
+    assert.equal(tile().findByType('span').props.style.background,'#e88309')
+    await act(async()=>notify(state(12,true,3)))
+    assert.notEqual(tile().findByType('span').props.style.background,'#e88309')
+  } else {
+    await act(async()=>notify(state(12)))
+  }
+  assert.deepEqual(tile().findByType('span').children,['12'])
+  assert.match(tile().props['aria-label'],/12 待我 · 5 进行中/)
+  assert.equal(tree.root.findAllByType('style').length,1)
+  await act(async()=>{await Promise.all([tile().props.onClick(),tile().props.onClick()])})
+  assert.equal(calls.length,1)
+  assert.deepEqual(calls[0].slice(0,5),['local','plugin','open','local.mission-board','--editor'])
+  assert.equal(calls[0][5],path.resolve(__dirname,'..','任务看板.orcaboard'))
+  await act(async()=>notify(state(0,false)))
+  assert.equal(tile(),undefined)
+  assert.equal(tree.root.findAllByType('style').length,0)
+  await act(async()=>notify(state(2)))
+  fail=true
+  await act(async()=>tile().props.onClick())
+  assert.equal(tile(),undefined)
+  assert.equal(errors.length,1)
+  assert.equal(tree.root.findAllByType('style').length,0)
+  await act(async()=>tree.unmount())
+  assert.equal(notify,null)
+  console.log(menu, 'placement, counts, command, fallback and cleanup passed')
+}
+
+test(5,'more').then(()=>test(12,'customize')).catch(error=>{
+  console.error(error.message,error.stack.split('\n').slice(-5))
+  process.exitCode=1
+})

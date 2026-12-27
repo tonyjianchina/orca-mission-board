@@ -1,0 +1,133 @@
+import {createHash} from 'node:crypto'
+import {questionDetails} from './model.mjs'
+import {unansweredChoices} from './panel/filter.js'
+import {cli} from './sources.mjs'
+import {homedir} from 'node:os'
+import {join} from 'node:path'
+
+const file = join(import.meta.dirname,'任务看板.orcaboard')
+
+export function showBoard(run = cli) {
+  return run('local',['plugin','open','local.mission-board','--editor',file])
+}
+
+export async function navigate(orca, task, child, run = cli) {
+  const dest = child == null ? task.jump : task.children?.[child]?.jump
+  if (!dest) throw new Error('没有可用的跳转目标')
+  if (dest.kind === 'workspace') {
+    const result = await orca.host.call('workspace.open',{workspaceId:dest.id})
+    if (!result.opened) throw new Error('工作区未打开')
+    return '已打开工作区'
+  }
+  if (dest.kind === 'chat') {
+    await run(task.host,['bot','chats','open',dest.session,'--bot',dest.bot,'--focus'])
+    return task.host === 'local' ? '已请求打开会话' : '已向配对主机请求打开会话'
+  }
+  if (dest.kind === 'remote') {
+    await run(task.host,['worktree','activate','--worktree','id:' + dest.id])
+    return '已向配对主机请求打开工作区'
+  }
+  throw new Error('无法打开此目标')
+}
+
+function choiceLine(question,choice) {
+  const {index,picks} = choice || {}
+  const decision = Number.isInteger(index) && question.choices[index]
+  if (!decision?.question || !Array.isArray(picks) || !picks.length ||
+      (!decision.multi && picks.length!==1) || new Set(picks).size!==picks.length ||
+      [...picks].some(p=>!Number.isInteger(p) || !decision.replies[p]?.label)) {
+    throw new Error('问题或选项已变化，请在原会话核对')
+  }
+  const labels = decision.replies.filter((_,i)=>picks.includes(i)).map(r=>r.label)
+  return {index,line:decision.question+' → '+labels.join('、')}
+}
+
+function answerFor(task,input) {
+  if (!task.canReply || !task.session || input.confirm!==true ||
+      input.version!==(task.version ?? null) || input.at!==task.at ||
+      input.revision!==(task.question?.revision ?? null)) throw new Error('任务已变化，请重新打开详情')
+  const q = task.question
+  const prefix = task.number ? '关于事项 #'+task.number : ''
+  if (input.choice===undefined && input.answers===undefined) {
+    const text = typeof input.text==='string' && input.text.trim()
+    if (!text || text.length>2000 || text.startsWith('--')) throw new Error('请核对回复内容')
+    const target = q?.event ? prefix+'（问题 '+q.event+'）' : prefix
+    return {keys:['manual'],message:target ? target+'：'+text : text}
+  }
+  const answers = input.answers===undefined ? [input.choice] : input.answers
+  if (!q?.available || input.text!==undefined || (input.answers!==undefined && input.choice!==undefined) ||
+      !Array.isArray(answers) || !answers.length || answers.length>q.choices.length) {
+    throw new Error('问题或选项已变化，请在原会话核对')
+  }
+  const lines = Array.from(answers,choice=>choiceLine(q,choice)).sort((a,b)=>a.index-b.index)
+  const keys = lines.map(answer=>String(answer.index))
+  if (new Set(keys).size!==keys.length) throw new Error('同一问题只能提交一次')
+  const message = prefix+'（问题 '+q.event+'）\n'+lines.map(answer=>answer.line).join('\n')
+  return {keys,message}
+}
+
+async function checkDestination(task,handle,run) {
+  const current = await run(task.host,['agent','show',handle])
+  if (current.kind!=='chat' || current.orcaSessionId!==task.session) throw new Error('会话标识已变化，请刷新')
+  if (task.number && !current.places?.length) {
+    const {chats} = await run(task.host,['bot','chats','--bot',task.jump.bot])
+    if (!chats.some(c=>c.id===task.session && !c.closed)) throw new Error('请先打开原会话')
+  } else if (!current.places?.some(a=>a.kind==='chat' && (task.number || a.updatedAt===task.at))) {
+    throw new Error('会话状态已变化，请在原会话中核对')
+  }
+  if (!task.number) return
+  const {item} = await run(task.host,['bot','item','show',String(task.number)])
+  if (item.uid!==task.uid || item.number!==task.number || item.chat?.id!==task.session ||
+      item.owner?.botId!==task.jump.bot || (item.lastActivityAt || item.updatedAt)!==task.at ||
+      ['canceled','done'].includes(item.status) || questionDetails(item).revision!==task.question.revision) {
+    throw new Error('事项或问题已变化，请重新打开详情')
+  }
+}
+
+export function replyHandler(run=cli,storage=new Map()) {
+  const pending = new Set()
+  // The same question survives unrelated item edits and worker reloads.
+  function storageKey(task) {
+    return createHash('sha256').update(JSON.stringify([
+      task.host,task.id,task.question?.event || task.at
+    ])).digest('hex')
+  }
+  async function receipts(task) {
+    return await storage.get(storageKey(task)) || {}
+  }
+  async function reply(task,input) {
+    const {keys,message} = answerFor(task,input)
+    const destination = JSON.stringify([task.host,task.session])
+    if (pending.has(destination)) throw new Error('当前会话正在发送')
+    pending.add(destination)
+    try {
+      const prior = await receipts(task)
+      if (prior.manual || keys.some(key=>prior[key])) throw new Error('已有提交记录，请在原会话核对')
+      if (input.answers && keys.length!==unansweredChoices(task.question.choices,prior).length) {
+        throw new Error('请选完所有待答项后一起提交')
+      }
+      const handle = 'orca_session_id:'+task.session
+      await checkDestination(task,handle,run)
+      // All answers in one message share a single reservation and receipt.
+      const id = storageKey(task)
+      function save(status) {
+        const record = {...prior}
+        for (const key of keys) record[key] = status
+        return storage.set(id,record)
+      }
+      await save('unknown')
+      try {
+        const result = await run(task.host,['agent','send',handle,message])
+        if (result?.status!=='accepted' || result.receipt?.orcaSessionId!==task.session ||
+            !result.receipt.requestId) throw new Error('invalid_receipt')
+        await save('accepted')
+        const received = keys.length>1 ? '原会话已接收 '+keys.length+' 项答复' : '原会话已接收'
+        return result.receipt.delivery==='admitted_queued' ? received+'，正在排队' : received
+      } catch {
+        throw new Error('未能确认送达，请在原会话核对，已暂停重复提交')
+      }
+    } finally { pending.delete(destination) }
+  }
+  reply.receipts = receipts
+  return reply
+}

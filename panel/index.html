@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="stylesheet" href="./board.css">
+  <title>任务看板</title>
+</head>
+<body>
+  <header>
+    <div class="bar heading">
+      <strong id="brand"><i aria-hidden="true"></i>任务看板</strong>
+      <nav id="stats" aria-label="筛选任务状态"></nav>
+      <button id="wide" title="在主编辑区打开" hidden>宽屏 ↗</button>
+      <div class="seg" id="mode" role="group" aria-label="看板视图">
+        <button data-mode="status">状态</button><button data-mode="group">分组</button>
+      </div>
+      <select id="machine" aria-label="筛选主机"></select>
+      <div class="tools">
+        <button id="density" title="切换显示密度"><i aria-hidden="true"></i><span>单行</span></button>
+        <button id="refresh" title="刷新全部主机" aria-label="刷新全部主机">↻</button>
+      </div>
+    </div>
+    <div class="bar filters">
+      <nav id="hosts" aria-label="筛选主机"></nav>
+      <button id="treeButton" aria-controls="sidebar" aria-expanded="true">目录</button>
+      <div class="seg" id="source" role="group" aria-label="筛选来源">
+        <button data-source="all">全部</button><button data-source="bot">Bot</button><button data-source="project">项目</button>
+      </div>
+      <div id="focus" hidden>
+        <button id="previous" title="上一组（[）" aria-label="上一组"><i class="chev prev" aria-hidden="true"></i></button>
+        <button id="next" title="下一组（]）" aria-label="下一组"><i class="chev" aria-hidden="true"></i></button>
+        <button id="reveal" title="在目录中定位当前分组" aria-controls="directory"></button>
+        <button id="clearOwner" title="返回全部任务" aria-label="返回全部任务">×</button>
+      </div>
+      <label class="search">
+        <input type="search" id="search" placeholder="搜索任务、内容或归属" aria-label="搜索任务、内容或归属">
+      </label>
+    </div>
+    <div id="issues" role="status" hidden></div>
+  </header>
+  <div class="content">
+    <aside id="sidebar" aria-label="主机、Bot 和项目" hidden>
+      <div class="aside-top">
+        <label class="search">
+          <input type="search" id="findGroup" placeholder="查找主机、Bot 或项目" aria-label="查找分组" autocomplete="off">
+          <kbd>⌘ K</kbd>
+        </label>
+        <div class="view-all">
+          <button id="allTasks"><i class="icon tiles" aria-hidden="true"></i>全部任务<span id="allCount"></span></button>
+          <button id="foldAll" aria-controls="directory">全部收起</button>
+        </div>
+      </div>
+      <nav id="directory" aria-label="Bot 和项目分组"></nav>
+      <div id="sidebarGrip" role="separator" tabindex="0" aria-orientation="vertical"
+           aria-label="左侧栏宽度" aria-controls="sidebar" title="左右拖动调整宽度，双击恢复默认"></div>
+    </aside>
+    <main id="board" aria-label="按状态分列的任务" tabindex="-1">正在读取主机与工作区…</main>
+    <aside id="drawer" aria-labelledby="title" hidden>
+      <div class="drawer-top">
+        <div class="bar">
+          <span id="phase"></span><span id="stamp"></span>
+          <button id="jump" hidden></button>
+          <button id="close" aria-label="关闭详情" title="关闭详情（Esc）">×</button>
+        </div>
+        <div id="feedback" role="status"></div>
+      </div>
+      <div class="sheet">
+        <h2 id="title" aria-live="polite"></h2>
+        <div id="meta"></div>
+        <div id="schedule"></div>
+        <div id="askCard">
+          <div id="askAuthor" class="bar" hidden></div>
+          <div id="context"></div>
+          <div id="media"></div>
+          <section id="progress" hidden><h3 id="noteLabel"></h3><div id="note"></div></section>
+          <div id="choices"></div>
+          <section id="compose" hidden>
+            <label for="reply" id="recipient">自由回复</label>
+            <textarea id="reply" maxlength="2000" rows="2" placeholder="写下你的回复…" aria-describedby="notice"></textarea>
+            <div class="bar"><span id="notice">Enter 发送，Shift + Enter 换行</span><button id="send" class="primary">回复</button></div>
+          </section>
+        </div>
+        <div id="links"></div>
+        <details id="background"><summary>任务背景</summary><div id="description"></div></details>
+        <details id="completion"><summary>完成条件</summary><div id="criteria"></div></details>
+        <div id="children"></div>
+      </div>
+      <div class="bar" id="reading" hidden>
+        <button id="prevResult" title="上一个结果（←）">← 上一个</button>
+        <span id="position" aria-live="polite"></span>
+        <button id="nextResult" title="下一个结果（→）">下一个 →</button>
+      </div>
+      <div class="bar" id="combined" hidden>
+        <span id="answerCount" role="status"></span>
+        <button class="primary" id="submitAll" aria-describedby="answerCount" disabled>一起提交</button>
+      </div>
+    </aside>
+  </div>
+  <footer>
+    <button id="quiet" hidden></button>
+    <span id="keys"><kbd>⌘ K</kbd> 查找分组　<kbd>[</kbd><kbd>]</kbd> <span id="stepLabel">切换主机</span></span>
+    <time id="updated"></time>
+  </footer>
+  <div id="toast" role="status" hidden></div>
+  <dialog id="viewer" aria-label="图片预览">
+    <div class="viewer-bar">
+      <span id="imageName"></span><span id="imageCount" aria-live="polite"></span>
+      <button id="previousImage" aria-label="上一张" title="上一张（←）">←</button>
+      <button id="nextImage" aria-label="下一张" title="下一张（→）">→</button>
+      <button id="imageZoom">原图</button>
+      <button id="imageClose" autofocus aria-label="关闭图片预览" title="关闭图片预览（Esc）">×</button>
+    </div>
+    <div id="imageStage"><img id="fullImage" alt=""></div>
+  </dialog>
+  <script type="module" src="./board.js"></script>
+</body>
+</html>

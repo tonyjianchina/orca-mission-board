@@ -1,0 +1,69 @@
+{
+  "manifestVersion": 2,
+  "id": "mission-board",
+  "name": "任务看板",
+  "version": "1.3.3",
+  "description": "按状态查看各主机的 Bot 事项、Agent 和工作区，可按主机、Bot 和项目切换分组。",
+  "engines": {
+    "orca": ">=1.4.323"
+  },
+  "execution": "trusted-worker",
+  "main": "worker.mjs",
+  "pluginApi": 1,
+  "contributes": {
+    "panels": [
+      {
+        "id": "board",
+        "title": "任务看板",
+        "icon": "layers",
+        "entry": "panel/index.html",
+        "whenHidden": "keep"
+      }
+    ],
+    "customEditors": [
+      {
+        "id": "wide",
+        "title": "任务看板",
+        "extensions": [
+          ".orcaboard"
+        ],
+        "entry": "panel/index.html",
+        "frame": "isolated"
+      }
+    ],
+    "commands": [
+      {
+        "id": "showBoard",
+        "title": "打开跨主机任务看板"
+      },
+      {
+        "id": "syncRead",
+        "title": "同步看板已读状态"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "counts",
+        "text": "任务看板 …",
+        "icon": "layers",
+        "tooltip": "打开跨主机任务看板",
+        "alignment": "left",
+        "command": "showBoard"
+      },
+      {
+        "id": "bot-replies"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "storage:own"
+    }
+  ]
+}
