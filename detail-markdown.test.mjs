@@ -1,0 +1,50 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {agentMessage,expandDetail} from './sources.mjs'
+
+// The real task "看下代码分支有哪些": agent list only returns a 200-character
+// preview with every newline collapsed to a space, so the table cannot render.
+const preview = '当前仓库只有 **1 个分支**： | 分支 | 类型 | 最新提交 | |---|---|---| | `main` | 本地（当前所在） | `2976e2e` Orca 任务看板 v1.3.2 | | `origin/main` | 远程跟踪 | `2976e2e` Orca 任务看板 v1.3.2 | - 本地和远程的 `main` 指向同一个提交，状态一致。 - 没有其他本地分支，也没有'
+const full = '当前仓库只有 **1 个分支**：\n\n| 分支 | 类型 | 最新提交 |\n|---|---|---|\n| `main` | 本地（当前所在） | `2976e2e` Orca 任务看板 v1.3.2 |\n| `origin/main` | 远程跟踪 | `2976e2e` Orca 任务看板 v1.3.2 |\n\n- 本地和远程的 `main` 指向同一个提交，状态一致。\n- 没有其他本地分支，也没有其他远程分支。'
+
+test('详情用完整消息替换被压扁的 200 字预览', () => {
+  const detail = '看板优化\n\ndsh\n\n'+preview
+  const expanded = expandDetail(detail,full)
+  assert.equal(expanded,'看板优化\n\ndsh\n\n'+full)
+  assert.ok(expanded.includes('\n| `main` |'),'表格行应当保留换行')
+})
+
+test('bot 事项的详情只有预览时也替换', () => {
+  assert.equal(expandDetail(preview,full),full)
+})
+
+test('完整消息与前缀对不上时保留原详情', () => {
+  assert.equal(expandDetail('别的任务\n\n'+preview,'完全不同的消息内容 '.repeat(20)),'别的任务\n\n'+preview)
+  assert.equal(expandDetail(preview,''),preview)
+  assert.equal(expandDetail('',full),'')
+})
+
+test('agentMessage 取到最后一条助手消息的完整原文',async()=>{
+  const calls = []
+  const run = async (host,args) => {
+    calls.push([host,...args])
+    return {entries:[
+      {kind:'message',role:'user',text:'看下代码分支有哪些'},
+      {kind:'tool',name:'bash'},
+      {kind:'message',role:'assistant',text:'旧消息'},
+      {kind:'message',role:'assistant',text:full}
+    ]}
+  }
+  assert.equal(await agentMessage('local','e2203cc0-326c-4d61-a023-13eb6c58a8c3',run),full)
+  assert.deepEqual(calls[0],['local','agent','read','orca_session_id:e2203cc0-326c-4d61-a023-13eb6c58a8c3','--limit','4'])
+})
+
+test('agentMessage 读取失败或无有效会话时返回空串',async()=>{
+  const fail = async ()=>{ throw new Error('timeout') }
+  assert.equal(await agentMessage('local','e2203cc0-326c-4d61-a023-13eb6c58a8c3',fail),'')
+  let called = false
+  const records = async ()=>{ called = true; return {entries:[]} }
+  assert.equal(await agentMessage('local','not a session',records),'')
+  assert.equal(called,false)
+  assert.equal(await agentMessage('local','e2203cc0-326c-4d61-a023-13eb6c58a8c3',async()=>({entries:[{role:'user',text:'只有用户'}]})),'')
+})

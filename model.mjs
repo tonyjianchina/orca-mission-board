@@ -30,7 +30,7 @@ export function questionDetails(item) {
   const revision = createHash('sha256').update(JSON.stringify([
     item.uid,item.version,item.chat?.id,item.owner.botId,item.status,event,available,choices,context
   ])).digest('hex')
-  return {event,available,revision,choices,context,askedAt:q?.asked?.at || null,
+  return {event,available,revision,choices,context,askedAt:q?.asked?.at || null,actor:q?.asked?.actor,
     images:Array.isArray(q?.images) ? q.images : []}
 }
 

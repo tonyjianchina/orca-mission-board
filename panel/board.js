@@ -3,7 +3,8 @@ import {$,active,button,el} from './dom.js'
 import {navigation} from './navigation.js'
 import {setupSidebar} from './sidebar.js'
 import {handleLinks,linkedText,webAddress} from './rich-text.js'
-import {clearImages,displayImages} from './images.js'
+import {clearImages,displayImages,previewImages} from './images.js'
+import {renderMarkdown} from './markdown.js'
 
 const views = {status:{...initial,mode:'status'},group:{...initial}}
 let state = views.group
@@ -11,6 +12,10 @@ const api = window.orca
 const request = (name,input=null) => api.plugin.request(name,input,{timeoutMs:30000})
 const editor = !!api.document
 let board, selected, detail, hosts, toastTimer, loading, pendingLoad
+// The native bundle is built from the installed Orca release on this machine.
+const renderer = import('./native-detail.js').catch(()=>null)
+const documents = []
+let nativeCard
 const drafts = new Map()
 let triggerClass
 let reading = []
@@ -296,7 +301,7 @@ function updatePreview(row) {
   const content = [detail.detail,$('description').textContent,detail.context,...detail.choices.map(d=>d.question)]
   $('progress').hidden = !row.note || content.some(text=>text?.includes(row.note))
   $('noteLabel').textContent = notes[row.lane] || ''
-  linkedText($('note'),row.note)
+  renderMarkdown(row.note,$('note'))
 }
 
 function pendingAnswers() {
@@ -346,18 +351,28 @@ function syncDetail() {
   $('send').disabled = locked || !$('reply').value.trim()
   $('reply').readOnly = locked
   syncCombined(locked,stale || answered || !!detail.receipts.manual)
-  for (const [index,section] of [...$('choices').children].entries()) {
+  const decisions = detail.choices.map((decision,index)=>{
+    const available = selected.canReply && detail.available && decision.replies.length>0
+    let guide = decision.multi ? '可多选，选好后一次提交' : '点击选项，直接答复原会话'
+    if (detail.grouped) guide = decision.multi ? '可多选' : '单选'
+    if (!available) guide = decision.replies.length ? '请在原会话核对并作答' : '请用文字回复'
     const receipt = detail.receipts[index]
     const disabled = locked || !detail.available || !selected.canReply || !!receipt
-    const guide = section.querySelector('.guide')
     const replied = receipt==='accepted' || detail.receipts.manual==='accepted' || (sameVersion && row.replied)
-    if (replied) guide.textContent = answered && detail.choices.length===1 ? '原会话已接收，等待处理' : '已回复'
-    else if (stale) guide.textContent = '任务已更新，请重新打开详情'
-    else if (receipt==='unknown') guide.textContent = '送达待核对，请查看原会话'
-    else if (receipt==='failed') guide.textContent = '提交失败，请重新打开详情核对'
+    if (replied) guide = answered && detail.choices.length===1 ? '原会话已接收，等待处理' : '已回复'
+    else if (stale) guide = '任务已更新，请重新打开详情'
+    else if (receipt==='unknown') guide = '送达待核对，请查看原会话'
+    else if (receipt==='failed') guide = '提交失败，请重新打开详情核对'
+    return {...decision,guide,disabled,hidden:replied || stale,picks:detail.picks[index],
+      submit:decision.multi && available && !detail.grouped}
+  })
+  if (nativeCard) nativeCard.update({decisions,onPick:pick,onSubmit:submitPicks})
+  else for (const [index,section] of [...$('choices').children].entries()) {
+    const {guide,disabled,hidden,picks} = decisions[index]
+    section.querySelector('.guide').textContent = guide
     for (const b of section.querySelectorAll('button')) {
-      b.hidden = replied || stale
-      b.disabled = disabled || (b.classList.contains('submit-picks') && !section.querySelector('[aria-pressed=true]'))
+      b.hidden = hidden
+      b.disabled = disabled || (b.classList.contains('submit-picks') && !picks.size)
     }
   }
   if (stale && selected.lane==='done') {
@@ -374,31 +389,41 @@ function syncDetail() {
   }
 }
 
+function submitPicks(index) {
+  const picks = detail.picks[index]
+  if (picks.size) void submit({choice:{index,picks:[...picks]}})
+}
+
+function pick(index,i) {
+  if (sending) return
+  const d = detail.choices[index]
+  const picks = detail.picks[index]
+  if (!d.multi && !detail.grouped) return submit({choice:{index,picks:[i]}})
+  if (picks.has(i)) picks.delete(i)
+  else {
+    if (!d.multi) picks.clear()
+    picks.add(i)
+  }
+  syncDetail()
+}
+
 function decision(d,index) {
   const section = el('section','decision')
   const available = selected.canReply && detail.available && d.replies.length>0
   const immediate = !d.multi && !detail.grouped
-  let guide = d.multi ? '可多选，选好后一次提交' : '点击选项，直接答复原会话'
-  if (detail.grouped) guide = d.multi ? '可多选' : '单选'
-  if (!available) guide = d.replies.length ? '请在原会话核对并作答' : '请用文字回复'
-  section.append(linkedText(el('h3','question'),d.question),el('p','guide',guide))
+  section.append(linkedText(el('h3','question'),d.question),el('p','guide'))
   const options = el('div','options')
   section.append(options)
   const picks = detail.picks[index]
   for (const [i,option] of d.replies.entries()) {
     const b = button('option','',event=>{
       if (!event.isTrusted || b.disabled || sending) return
-      if (immediate) return submit({choice:{index,picks:[i]}})
-      if (picks.has(i)) picks.delete(i)
-      else {
-        if (!d.multi) picks.clear()
-        picks.add(i)
-      }
+      pick(index,i)
+      if (immediate) return
       for (const [j,optionButton] of section.querySelectorAll('.option').entries()) {
         active(optionButton,picks.has(j))
         optionButton.querySelector('b').textContent = picks.has(j) ? '✓' : j+1
       }
-      syncDetail()
     })
     const label = linkedText(el('span',''),option.label)
     if (option.recommended) label.append(el('em','','推荐'))
@@ -419,44 +444,92 @@ function decision(d,index) {
   }
   if (d.multi && available && !detail.grouped) {
     section.append(button('submit-picks primary','提交所选',event=>{
-      if (event.isTrusted && picks.size) void submit({choice:{index,picks:[...picks]}})
+      if (event.isTrusted) submitPicks(index)
     }))
   }
   return section
 }
 
-function displayDetail(r,data) {
+function showDocument(id,text,renderDocument) {
+  const node = $(id)
+  const fallback = ()=>renderMarkdown(text,node)
+  // Markdown is always available in the sidebar. The native renderer only
+  // replaces it when this build ships one for the current Orca release.
+  if (!text || !renderDocument) return renderMarkdown(text,node)
+  const content = el('div','bot-native')
+  node.replaceChildren(content)
+  documents.push(renderDocument(content,text,fallback))
+}
+
+function clearCard() {
+  for (const unmount of documents.splice(0)) unmount()
+  clearImages()
+  nativeCard?.destroy()
+  nativeCard = null
+}
+
+function displayDetail(r,data,native) {
+  const mountCard = native?.mount
   detail = data
   data.grouped = r.canReply && data.available && unansweredChoices(data.choices,data.receipts).length>1
-  data.picks = data.choices.map(()=>new Set())
+  data.picks ??= data.choices.map(()=>new Set())
   const context = $('context')
-  if (data.context?.length>170 && data.choices.length) {
+  const useCard = mountCard && (data.context || data.choices.length || data.images)
+  if (useCard) context.replaceChildren()
+  else if (data.context?.length>170 && data.choices.length) {
     const more = el('details','')
     more.open = true
-    more.append(el('summary','','查看问题背景'),linkedText(el('div',''),data.context))
+    more.append(el('summary','','查看问题背景'),renderMarkdown(data.context))
     context.replaceChildren(more)
-  } else linkedText(context,data.context)
-  const ask = !!data.choices.length || !!data.images
+  } else renderMarkdown(data.context,context)
+  const ask = !!data.choices.length || !!data.images || !!useCard
   $('askCard').classList.toggle('ask',ask)
-  $('askAuthor').hidden = !ask
+  $('askAuthor').hidden = !ask || !!useCard
   if (ask) {
     $('meta').textContent = [hosts.get(r.host).name,r.number && '#'+r.number].filter(Boolean).join(' · ')
-    const stamp = el('time','',time(data.askedAt || r.at).slice(0,5))
-    stamp.title = fullTime(data.askedAt || r.at)
-    $('askAuthor').replaceChildren(el('strong','',r.owner),stamp)
+    if (!useCard) {
+      const stamp = el('time','',time(data.askedAt || r.at).slice(0,5))
+      stamp.title = fullTime(data.askedAt || r.at)
+      $('askAuthor').replaceChildren(el('strong','',r.owner),stamp)
+    }
   }
-  void displayImages(r,data,api)
-  $('choices').replaceChildren(...data.choices.map(decision))
+  function mount(source) {
+    if (!mountCard || detail!==data) return
+    const history = data.hasHistory && source
+    nativeCard = mountCard($('nativeCard'),{
+      eventId:source?.event || data.event,actor:source?.actor || data.actor,
+      owner:r.owner,at:source?.at || data.askedAt || r.at,waiting:data.available && !r.replied,
+      source:r.host==='local' ? source : null,context:history ? source.caption : data.context,
+      choices:data.choices,preview:previewImages,onError:error=>{
+        console.warn('原生卡片渲染失败',error)
+        queueMicrotask(()=>{
+          if (detail!==data || !nativeCard) return
+          clearCard()
+          $('children').replaceChildren()
+          $('links').replaceChildren()
+          displayDetail(r,data,null)
+        })
+      }
+    })
+    if (history) {
+      $('meta').textContent = [hosts.get(r.host).name,'#'+r.number,'最近图文'].join(' · ')
+      syncDetail()
+    }
+    return nativeCard
+  }
+  if (useCard) mount(data.images)
+  else $('choices').replaceChildren(...data.choices.map(decision))
+  void displayImages(r,data,api,source=>nativeCard || mount(source))
   const replyCount = data.choices.length===1 && !data.choices[0].multi ? data.choices[0].replies.length : 0
   $('compose').classList.toggle('other',replyCount>0)
   $('compose').dataset.number = replyCount ? replyCount+1 : ''
   $('reply').placeholder = replyCount ? '其他…' : '写下你的回复…'
   $('jump').textContent = (r.host==='local'?'':'配对主机 · ')+(data.target==='chat'?'原会话 ↗':'工作区 ↗')
   const description = data.detail || (r.context!==data.context ? r.context : '')
-  linkedText($('description'),description)
+  showDocument('description',description,native?.renderDocument)
   $('background').hidden = !description
   $('background').open = !data.choices.length
-  linkedText($('criteria'),data.criteria)
+  showDocument('criteria',data.criteria,native?.renderDocument)
   $('completion').hidden = !data.criteria || data.criteria===description
   $('completion').open = !data.choices.length && !description
   if (data.children?.length) $('children').append(el('h3','','关联任务'))
@@ -487,7 +560,7 @@ function draftKey(row) {
 
 function closeDetail(restoreFocus=true) {
   if (!selected) return
-  clearImages()
+  clearCard()
   const card = $('board').querySelector('.card[aria-current=true]')
   card?.removeAttribute('aria-current')
   $('drawer').hidden = true
@@ -525,7 +598,7 @@ async function openDetail(r,trigger,stepping=false) {
   const selection = {...r}
   selected = selection
   detail = null
-  clearImages()
+  clearCard()
   $('links').replaceChildren()
   $('askCard').classList.remove('ask')
   $('askAuthor').hidden = true
@@ -544,10 +617,10 @@ async function openDetail(r,trigger,stepping=false) {
   $('reply').value = drafts.get(draftKey(r)) || ''
   showDetail(r,trigger)
   try {
-    const data = await request('detail',{id:r.id})
+    const [data,native] = await Promise.all([request('detail',{id:r.id}),renderer])
     if (selected!==selection) return
     if (data.at!==r.at || data.revision!==r.revision) throw new Error('任务已变化，请重新打开')
-    displayDetail(r,data)
+    displayDetail(r,data,native)
     if (r.lane==='done' && !r.read && data.lane==='done') {
       await markRead([r],null,selection)
     }

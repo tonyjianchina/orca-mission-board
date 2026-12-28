@@ -118,6 +118,31 @@ async function scheduleTimes(query,items) {
   }
 }
 
+// `agent list` keeps only a 200-character preview and flattens its newlines,
+// which turns Markdown tables into one broken line. Read the last assistant
+// message from the session transcript when opening a detail.
+export async function agentMessage(host, session, run = cli) {
+  if (!/^[0-9a-f-]{8,}$/i.test(session || '')) return ''
+  try {
+    const reply = await run(host, ['agent','read','orca_session_id:'+session,'--limit','4'])
+    const entries = reply?.entries
+    if (!Array.isArray(entries)) return ''
+    const message = entries.findLast(entry=>entry.role==='assistant' && typeof entry.text==='string')
+    return message?.text?.slice(0,20000) || ''
+  } catch {
+    return ''
+  }
+}
+
+// Replace the flattened preview at the end of a row's detail with the full
+// message. Returns the original detail when nothing matches.
+export function expandDetail(detail, full) {
+  if (!detail || !full) return detail || ''
+  const preview = detail.split('\n\n').at(-1)
+  if (preview.length<40 || !full.replace(/\s+/g,' ').startsWith(preview.slice(0,40))) return detail
+  return detail.split(preview).join(full)
+}
+
 export function collector(orca, run = cli) {
   const cache = new Map()
   const enqueue = pool(3)

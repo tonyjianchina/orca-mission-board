@@ -33,7 +33,7 @@ export async function latestIllustration(row,run=cli) {
   if (item.uid!==row.uid || item.version!==row.version || item.question) return null
   const update = events.findLast(e=>e.kind==='commented' && e.data?.images?.length)
   if (!update) return null
-  return {event:update.id,at:update.at,...readComment(update.data)}
+  return {event:update.id,at:update.at,actor:update.actor,...readComment(update.data)}
 }
 
 // Only resolve an attachment from the selected item's own event. The frame
@@ -66,6 +66,7 @@ export async function imageChunk(row,input,root=store) {
 export function imageInfo(source) {
   if (!source?.images?.length) return null
   return {event:source.event,at:source.at || null,caption:source.caption || '',
+    actor:source.actor?.kind || null,
     names:source.images.map(image=>image.name)}
 }
 

@@ -5,6 +5,7 @@ const media = $('media')
 const viewer = $('viewer')
 const stage = $('imageStage')
 const full = $('fullImage')
+let nativeView
 let current
 let controller
 
@@ -28,7 +29,30 @@ function show(image) {
   if (!viewer.open) viewer.showModal()
 }
 
+export function previewImages(images,index,select) {
+  const image = images[index]
+  const before = images.findLastIndex((img,i)=>i<index && img.src)
+  const after = images.findIndex((img,i)=>i>index && img.src)
+  if (!image?.src) return
+  if (nativeView?.image!==image) {
+    full.src = image.src
+    full.alt = image.name
+    $('imageName').textContent = image.name
+    zoom(false)
+  }
+  nativeView = {select,before,after,image}
+  $('imageCount').textContent = (index+1)+' / '+images.length
+  $('previousImage').disabled = before<0
+  $('nextImage').disabled = after<0
+  if (!viewer.open) viewer.showModal()
+}
+
 function step(offset) {
+  if (nativeView) {
+    const next = offset<0 ? nativeView.before : nativeView.after
+    if (next>=0) nativeView.select(next)
+    return
+  }
   const loaded = [...media.querySelectorAll('img')].filter(img=>img.naturalWidth)
   const next = loaded[loaded.indexOf(current)+offset]
   if (next) show(next)
@@ -50,18 +74,21 @@ viewer.onclick = event=>{
   if (event.target===stage || event.target===viewer) viewer.close()
 }
 viewer.onclose = ()=>{
+  if (viewer.open) return
+  nativeView?.select(null)
+  nativeView = null
   current = null
   full.removeAttribute('src')
 }
 
 export function clearImages() {
   controller?.abort()
+  nativeView = null
   if (viewer.open) viewer.close()
   media.replaceChildren()
 }
 
-async function loadImage(request,source,index,tile) {
-  const image = tile.querySelector('img')
+async function loadImage(request,source,index) {
   const chunks = []
   let offset = 0
   do {
@@ -69,9 +96,14 @@ async function loadImage(request,source,index,tile) {
     chunks.push(chunk.data)
     offset = chunk.next
   } while (offset!==null)
-  const ext = image.alt.split('.').pop().toLowerCase()
+  const ext = source.names[index].split('.').pop().toLowerCase()
   const type = /^(gif|webp|png|avif|bmp)$/.test(ext) ? ext : 'jpeg'
-  image.src = 'data:image/'+type+';base64,'+chunks.join('')
+  return 'data:image/'+type+';base64,'+chunks.join('')
+}
+
+async function fillTile(tile,src) {
+  const image = tile.querySelector('img')
+  image.src = src
   await image.decode()
   tile.disabled = false
   if (viewer.open && current) {
@@ -80,7 +112,7 @@ async function loadImage(request,source,index,tile) {
   }
 }
 
-export async function displayImages(row,detail,api) {
+export async function displayImages(row,detail,api,render) {
   if (!detail.images && !detail.hasHistory) return
   if (row.host!=='local') {
     media.append(el('p','guide','配对主机上的图片请在原会话查看'))
@@ -93,14 +125,15 @@ export async function displayImages(row,detail,api) {
   try {
     const source = detail.images || await request('illustration')
     if (!source || signal.aborted) return
-    if (detail.hasHistory) {
+    const card = render?.(source)
+    if (!card && detail.hasHistory) {
       const time = new Date(source.at).toLocaleString('zh-CN',{dateStyle:'short',timeStyle:'short'})
       media.append(el('h3','guide','最近图文 · '+time))
       if (source.caption) media.append(linkedText(el('div','caption'),source.caption))
     }
     const grid = el('div','gallery')
-    media.append(grid)
-    const tiles = source.names.map((name,index)=>{
+    if (!card) media.append(grid)
+    const tiles = card ? [] : source.names.map((name,index)=>{
       const image = el('img','')
       image.alt = name
       const tile = button('thumbnail','',()=>show(image))
@@ -113,14 +146,18 @@ export async function displayImages(row,detail,api) {
     // Limit simultaneous transfers for tasks with many attachments.
     let next = 0
     async function loadNext() {
-      while (!signal.aborted && next<tiles.length) {
+      while (!signal.aborted && next<source.names.length) {
         const index = next++
         const tile = tiles[index]
         try {
-          await loadImage(request,source,index,tile)
+          const src = await loadImage(request,source,index)
+          if (signal.aborted) return
+          if (card) card.image(index,src)
+          else await fillTile(tile,src)
         } catch {
           if (signal.aborted) return
-          tile.replaceWith(el('span','missing','图片不可用'))
+          if (card) card.image(index,null)
+          else tile.replaceWith(el('span','missing','图片不可用'))
         }
       }
     }

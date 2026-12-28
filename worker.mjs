@@ -1,5 +1,5 @@
 import {readBridge,completionState} from './read-state.mjs'
-import {collector} from './sources.mjs'
+import {collector,agentMessage,expandDetail} from './sources.mjs'
 import {build,summary,badge,syncReplies} from './model.mjs'
 import {navigate,replyHandler,showBoard} from './actions.mjs'
 import {restoreRail,railStatus,botBadgeStatus} from './rail/lifecycle.mjs'
@@ -128,8 +128,16 @@ export default function activate(orca) {
   })
   orca.panels.handle('detail',async input=>{
     const row = find(input)
-    return {lane:row.lane,detail:row.detail?.slice(0,20000) || '',criteria:row.criteria || '',
+    // Agent results arrive as a 200-character preview with newlines removed,
+    // which turns Markdown tables into one broken line. Replace that preview
+    // with the full last message so the sidebar can render it.
+    let detail = row.detail || ''
+    if (row.session && detail.split('\n\n').at(-1).length>=40) {
+      detail = expandDetail(detail, await agentMessage(row.host,row.session))
+    }
+    return {lane:row.lane,detail:detail.slice(0,20000),criteria:row.criteria || '',
       urls:row.urls || [],images:imageInfo(row.question),askedAt:row.question?.askedAt || null,
+      event:row.question?.event || null,actor:row.question?.actor?.kind || null,
       hasHistory:row.host==='local' && !!row.uid && !row.question?.event,
       context:row.question?.context || '',available:!!row.question?.available,
       revision:row.question?.revision || null,receipts:row.canReply ? await reply.receipts(row) : {},

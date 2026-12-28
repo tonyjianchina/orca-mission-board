@@ -38,17 +38,23 @@ export function linkedText(node,text='') {
 }
 
 export function handleLinks(drawer,api,report) {
-  drawer.addEventListener('click',async event=>{
+  // Native Markdown stops propagation in React's link handler. Intercept it
+  // before the event reaches the card, especially inside a reply option.
+  async function open(event) {
     const link = event.target.closest('a')
     if (!link) return
     event.preventDefault()
-    if (!event.isTrusted) return
+    event.stopPropagation()
+    const href = webAddress(link.getAttribute('href') || '')
+    if (!event.isTrusted || !href) return
     try {
-      const result = api.shell ? await api.shell.openExternal(link.href) :
-        await api.host.call('shell.openExternal',{url:link.href})
+      const result = api.shell ? await api.shell.openExternal(href) :
+        await api.host.call('shell.openExternal',{url:href})
       if (result.reason==='consent-unavailable') report('请在 Orca 窗口中确认打开链接')
     } catch {
       report('无法打开链接，可复制链接地址')
     }
-  })
+  }
+  drawer.addEventListener('click',open,true)
+  drawer.addEventListener('auxclick',event=>{if (event.button===1) void open(event)},true)
 }
