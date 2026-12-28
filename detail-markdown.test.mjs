@@ -54,3 +54,20 @@ test('短回复只在文字完全匹配时恢复分段和列表', () => {
   assert.equal(expandDetail('核验通过 - 需求 - 线索',message),message)
   assert.equal(expandDetail('核验通过',message),'核验通过')
 })
+
+test('列表预览保留缩进时，恢复完整原文和末尾链接', () => {
+  const message = '已完成：\n\n1. **文案说明**\n   - 已补充两种语言的参考说明。\n   - 已核对全部条目。\n\n2. **翻译订单**\n   - [订单详情](https://example.org/order)'
+  const snippet = '已完成： 1. **文案说明**    - 已补充两种语言的参考说明。    - 已核对全部条目。 2. **翻译订单**'
+  assert.equal(expandDetail('背景\n\n'+snippet,message),'背景\n\n'+message)
+})
+
+test('短列表也能恢复缩进，内容不同时仍保留预览', () => {
+  const message = '1. 进展\n   - 已核对'
+  assert.equal(expandDetail('1. 进展    - 已核对',message),message)
+  assert.equal(expandDetail('1. 进展    - 已核对',message+'一部分'),'1. 进展    - 已核对')
+})
+
+test('前 40 个字符相同但后续不同时，不替换为另一条回复', () => {
+  const common = '重复的开头'.repeat(9)
+  assert.equal(expandDetail(common+'上次',common+'本次'),common+'上次')
+})

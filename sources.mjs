@@ -149,10 +149,13 @@ export async function agentMessage(host, session, run = cli) {
 export function expandDetail(detail, full) {
   if (!detail || !full) return detail || ''
   const preview = detail.split('\n\n').at(-1)
-  const flat = full.replace(/\s+/g,' ').trim()
-  // Short replies can contain lists too. Require an exact match before restoring breaks.
-  if (preview.length<40) return detail===flat ? full : detail
-  if (!flat.startsWith(preview.slice(0,40))) return detail
+  // The list preview can retain Markdown indentation after flattening newlines.
+  // Normalize both sides for comparison only. Keep the original replacement boundary.
+  const normalize = text => text.replace(/\s+/g,' ').trim()
+  const prefix = normalize(preview)
+  const flat = normalize(full)
+  if (!prefix || !flat.startsWith(prefix)) return detail
+  if (prefix.length<40 && (detail!==preview || prefix!==flat)) return detail
   return detail.slice(0,-preview.length)+full
 }
 
