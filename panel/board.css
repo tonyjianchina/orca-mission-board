@@ -293,12 +293,24 @@ kbd {font-family:inherit;font-size:11px;font-weight:500;color:var(--sub);backgro
 #recipient {display:block;font-weight:550;color:var(--copy)}
 textarea {display:block;width:100%;margin:7px 0;padding:8px 10px;resize:vertical;background:var(--bg);line-height:1.6;min-height:55px}
 #send {padding:5px 15px}
-#drawer details {padding:13px 0;border-top:1px solid var(--hair)}
-#drawer summary {font-size:12.5px;font-weight:600;cursor:pointer;color:var(--copy)}
-#drawer summary:hover {color:var(--link)}
-#drawer summary:focus-visible {outline:2px solid var(--blue);outline-offset:3px}
-#drawer details>div {margin-top:8px;color:var(--copy);line-height:1.72}
-#drawer #context details {border:0;padding:0}
+/* Section cards: header and body read as one block (task description, criteria). */
+#drawer>.sheet>details {margin-top:16px;border:1px solid var(--line);border-radius:12px;
+  background:var(--bg);overflow:hidden}
+#drawer>.sheet>details>summary {display:flex;align-items:center;gap:8px;padding:10px 12px;
+  font-size:13px;font-weight:650;color:var(--fg);letter-spacing:.01em;cursor:pointer;user-select:none}
+#drawer>.sheet>details>summary::-webkit-details-marker {display:none}
+#drawer>.sheet>details>summary .chev {display:grid;place-items:center;width:18px;height:18px;
+  border-radius:50%;color:var(--sub);background:color-mix(in srgb,var(--fg) 6%,var(--bg));
+  transition:transform .18s ease,background .15s}
+#drawer>.sheet>details>summary .chev::after {top:6px;left:5px;width:4.5px;height:4.5px}
+#drawer>.sheet>details[open]>summary .chev {transform:rotate(90deg)}
+#drawer>.sheet>details>summary:hover .chev {background:var(--selection);color:var(--blue)}
+#drawer>.sheet>details>summary:focus-visible {outline:2px solid var(--blue);outline-offset:-2px;border-radius:12px}
+#drawer>.sheet>details>div {border-top:1px solid var(--hair);padding:12px 14px 14px;
+  background:var(--canvas);color:var(--copy);line-height:1.72}
+#drawer>.sheet>details>div .markdown :not(pre)>code {background:var(--bg)}
+#drawer>.sheet>details>div .markdown-table th {background:var(--bg)}
+#drawer #context details {padding:0}
 #children:not(:empty) {border-top:1px solid var(--hair);padding-top:14px}
 #children h3 {margin:0;font-size:12.5px;color:var(--sub)}
 #children>div {margin:8px 0;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px}
