@@ -22,11 +22,11 @@ Orca 1.4 系列插件（`mission-board`），按状态查看已配对主机的 B
 
 Orca 1.4.324 的活动栏适配器每 5 秒以及计数变化时核对本机已完成的聊天。按窗格、更新时间和本轮开始时间核对，回写前再次检查状态。无唯一匹配、已关闭的会话、配对主机、其他版本或未加载适配器的窗口使用看板本地状态。已读回写仅对近期观察到的本次未读有效，最多重试 30 秒。
 
-默认打开「分组 · 全部主机」。点左侧主机名可折叠或展开其 Bot 和项目。选择单台主机后，目录按 Bot 和项目分层。只有静默工作区的项目收在「静默项目」里，查找时自动展开。按 ⌘K 查找分组，按 [ 或 ] 切换主机或已选分组。点分组名称可在目录定位，点 × 返回该范围的全部任务。「状态」和「分组」各自记住筛选条件。点顶部统计或列标题筛选，再点选中状态返回四列。
+默认打开「分组 · 全部主机」。优先显示各台主机设置的机器名，读取失败时使用原名称。点左侧主机名可折叠或展开其 Bot 和项目。选择单台主机后，目录按 Bot 和项目分层。只有静默工作区的项目收在「静默项目」里，查找时自动展开。按 ⌘K 查找分组，按 [ 或 ] 切换主机或已选分组。点分组名称可在目录定位，点 × 返回该范围的全部任务。「状态」和「分组」各自记住筛选条件。点顶部统计或列标题筛选，再点选中状态返回四列。
 
 点击卡片或「处理」在右侧栏查看详情，可直接点另一张卡片切换。侧栏贴着看板右边缘展开，覆盖在任务列表上方并独立滚动。打开、切换和关闭时保留状态列宽度和看板当前滚动位置。按 Esc、点关闭按钮或看板空白处收起。
 
-详情里的网页地址和 Markdown 网页链接由 Orca 打开。任务背景、完成条件、问题背景和进展优先使用本机打包的 Orca 对话 Markdown 组件。原生模块缺失、加载失败或单段渲染出错时，该区域自动改用 Markdown-it。`agent list` 只返回 200 字并去掉换行的预览，因此打开详情时会按会话读取最后一条助手消息的完整原文；读取失败时退回预览。本机 Bot 提问显示本轮附件，点击缩略图放大，再点图片可切换到原始尺寸。左右键切图，Esc 先退出大图。没有待答提问时可回看最近一条带图的事项更新。配对主机的图片从「原会话」查看。
+详情里的网页地址和 Markdown 网页链接由 Orca 打开。任务描述、完成条件、问题背景和进展优先使用本机的 Orca 对话 Markdown 组件。原生模块缺失、加载失败或单段渲染出错时，该区域自动改用 Markdown-it。`agent list` 只返回 200 字并去掉换行的预览，因此打开详情时会按会话读取最后一条助手消息的完整原文；读取失败时退回预览。本机 Bot 提问显示本轮附件，点击缩略图放大，再点图片可切换到原始尺寸。左右键切图，Esc 先退出大图。没有待答提问时可回看最近一条带图的事项更新。配对主机的图片从「原会话」查看。
 
 同一轮有多道待答选择题时，先逐题选择，选齐后点「一起提交」。提交前可以改选，所有选项按问题顺序合成一条消息，已回复的题目会跳过。只有一道待答选择题时，单选直接提交，多选勾选后点「提交所选」。自由回复按 Enter 或点击「回复」单独发送，Shift + Enter 换行。选项和文字草稿分别提交。
 
@@ -44,36 +44,37 @@ Orca 1.4.324 的活动栏适配器每 5 秒以及计数变化时核对本机已�
 
 ## 安装
 
-### 仅复用对话 Markdown
+### 从 GitHub 安装
 
-Orca 1.4.324 本地目录安装可单独构建对话组件，保留原有 Bot 答题和附件界面。构建依赖放在插件目录之外，避免把依赖和软链接打包进去。
+```sh
+orca plugin install tonyjianchina/orca-mission-board@v1.4.0 --json
+```
+
+首次安装时请核对发布者、来源、可信工作进程和工作区读写权限。插件沿用原来的活动栏适配方式，会尝试修改 Orca.app 的活动栏脚本，备份与恢复方法见下文。只想使用看板时也可以通过左下角计数或命令进入。
+
+### 对话 Markdown
+
+GitHub 版在 macOS 上自动识别标准路径下的 Orca 1.4.324。启动时使用独立的 Node.js 进程，按 `native/assets.json` 校验本机组件、样式和字体。首次运行需要 Node.js 22.14 或更新版本及 npm，从公共 npm 仓库安装锁定的依赖，禁用安装脚本。依赖缓存在 `~/Library/Caches/orca-mission-board/`。本机生成的组件不会写入已安装插件目录。渲染在本机完成，消息不会发给 npm。
+
+- 等待构建、客户端不匹配、缺少依赖或某段渲染出错时，Markdown-it 保留正文、列表、表格及公式和图表源码。首次安装依赖失败后，恢复网络并重新启用插件即可重试。
+- 原生模式下，KaTeX 支持行内与独立公式。Mermaid 图表可放大、缩小、适应宽度，按 Esc 关闭。代码块支持换行、复制与完整 HTML 文档的静态预览。代码正文为纯文本，GitHub 版预览只保留基础排版，移除脚本、样式和外部资源。
+- 运行 `orca plugin logs tonyjianchina.mission-board --json` 可查看原生组件就绪或回退原因。
+
+### 开发者本机构建
+
+如需在面板中直接挂载原生 React 组件，可从本机 Orca 1.4.324 构建 Markdown 版，或去掉 `--markdown-only` 同时构建原生 Bot 卡片、图片网格与答题选项。两种构建写入同一目录。生成物包含本机客户端代码，仅供本机使用，请勿上传或附加到 Release。
 
 ```sh
 export ORCA_BOARD_BUILD_DEPS="$(mktemp -d)"
-npm install --prefix "$ORCA_BOARD_BUILD_DEPS" --no-audit --no-fund --ignore-scripts --save-exact acorn@8.15.0 eslint-scope@8.4.0 esbuild@0.27.7 postcss@8.5.6
+cp native/package*.json "$ORCA_BOARD_BUILD_DEPS/"
+npm ci --prefix "$ORCA_BOARD_BUILD_DEPS" --ignore-scripts --no-audit --no-fund
 node native/build.mjs --markdown-only
-orca plugin check . --json
+orca plugin check .orca/releases/1.4.0 --json
 ```
 
-生成的 `panel/native-chat.generated.js` 仅供本机使用，已加入 Git 忽略列表。从本目录安装的看板执行 `orca plugin update tonyjianchina.mission-board --json` 即可加载。该文件包含构建时的客户端组件和样式，Orca 升级后如需同步新版，需要重新核对组件版本并构建。未生成该文件时仍可用 Markdown-it。链接和附件沿用看板的处理方式。原生 Markdown 在本机用 KaTeX 排版行内和独立公式，使用 Orca 的 Mermaid 组件绘图。点击图表可放大、缩小或适应宽度，按 Esc 返回。图表语法出错时保留源码。代码块工具栏支持自动换行、复制和完整 HTML 文档的静态预览。预览禁用脚本和外部资源，代码正文按纯文本显示。这些增强功能随本机原生组件打包，回退到 Markdown-it 时保留源码。
+### 活动栏入口
 
-### 本机原生 Bot 卡片
-
-Orca 1.4.324 可从本机已安装的客户端构建带原生卡片的看板。构建时会核对组件摘要，并将 React、BotItemCommentCard、Markdown、图片网格和选项组件打入本机安装包。附件读取、预览窗口和答复提交使用看板接口。客户端版本或摘要不匹配时，可使用下方的通用安装方式。
-
-```sh
-npm install --prefix .orca/native-detail --no-audit --no-fund --save-exact acorn@8.15.0 eslint-scope@8.4.0 esbuild@0.27.7 postcss@8.5.6
-node native/build.mjs
-npm install --prefix .orca --no-save --no-package-lock --ignore-scripts jsdom@31.3.0
-orca plugin test .orca/releases/1.3.7 --json
-orca plugin check .orca/releases/1.3.7 --json
-```
-
-将 `.orca/releases/1.3.7` 作为本机插件目录安装。生成的客户端代码只保存在本机，源码目录默认加载通用版。
-
-### 通用安装
-
-在 macOS 的 Orca 1.4.323 或 1.4.324 中，从 GitHub 仓库或本地目录安装并启用插件。GitHub 安装的键为 `<publisher>.mission-board`（本仓库为 `tonyjianchina.mission-board`），本地目录安装的键为 `local.mission-board`。两种方式都会在插件启动时自动检查并尝试安装左侧活动栏入口。源码目录和开发加载会跳过安装。
+在 macOS 的 Orca 1.4.323 或 1.4.324 中，从 GitHub 仓库或本地目录安装并启用插件。GitHub 安装的键为 `<publisher>.mission-board`（本仓库为 `tonyjianchina.mission-board`）。两种方式都会在插件启动时自动检查并尝试安装左侧活动栏入口。源码目录和开发加载会跳过安装。
 
 活动栏安装需要 Python 3.9 或更高版本和 Node.js。插件会分别在 `/usr/local/bin`、`/opt/homebrew/bin`、`/usr/bin` 和 `PATH` 中的其他绝对目录查找并试运行 `python3` 和 `node`。例如，使用系统的 `/usr/bin/python3` 和 `/usr/local/bin/node` 即可，无需安装 Homebrew。缺少运行环境时，左下角保留入口，悬停可查看原因。
 
@@ -96,12 +97,23 @@ Bot 角标补丁需要单独启用，只替换等长的 Bot 计数模块，写�
 
 `upgrade_watch.py` 是可选的用户级启动项辅助脚本，仅用于从本机 `.orca/releases/<版本>` 安装的看板。它会在 Orca 内置更新期间预验新版并写入入口。同一版本重新构建时，可在构建前将旧发布目录保留为 `.orca/releases/<版本>-<已安装的内容摘要>`，供升级脚本与当前安装逐文件核对。
 
-## 测试
+## 发布与测试
+
+发布前从 Git 仓库的干净副本运行测试和 `orca plugin validate`、`inspect`、`test`、`check`。先推送源码，在同一提交上打与清单版本一致的版本标签，再发布 GitHub Release。最后通过仓库与版本标签安装，用 `orca plugin list --json` 核对实际提交。不要直接从开发副本覆盖 GitHub 安装。
+
+```sh
+qa="$(mktemp -d)"
+git checkout-index --all --prefix="$qa/plugin/"
+cp native/package*.json "$qa/"
+npm ci --prefix "$qa" --ignore-scripts --no-audit --no-fund
+(cd "$qa/plugin" && node --test && orca plugin check . --json)
+```
+
+以下是可选的活动栏适配回归测试。
 
 ```sh
 npm install --prefix .orca/qa --no-audit --no-fund --save-exact electron@45.8.2 react@19.2.7 react-test-renderer@19.2.7 acorn@8.15.0 eslint-scope@8.4.0
 env electron_config_cache="$PWD/.orca/qa/cache" node .orca/qa/node_modules/electron/install.js
-node --test *.test.mjs
 python3 -B rail/test_restore.py
 python3 -B rail/test_loader.py
 ```

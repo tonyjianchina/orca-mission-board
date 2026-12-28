@@ -4,7 +4,8 @@ import {cpSync,mkdirSync,readFileSync,writeFileSync,renameSync,rmSync} from 'nod
 import {createRequire} from 'node:module'
 import {basename,join,resolve} from 'node:path'
 
-const markdownOnly = process.argv.includes('--markdown-only')
+const service = process.argv.includes('--service')
+const markdownOnly = service || process.argv.includes('--markdown-only')
 const root = resolve(import.meta.dirname,'..')
 const load = createRequire(resolve(process.env.ORCA_BOARD_BUILD_DEPS || join(root,'.orca/native-detail'),'package.json'))
 const {parse} = load('acorn')
@@ -19,15 +20,13 @@ const shared = 'I18nProvider-BPrCT72Y.js'
 const client = 'client-BM5Wn_0H.js'
 const diagrams = 'use-mermaid-diagram-expand-DXeuvGSm.js'
 const pele = 'lazy-CKZIQZUV.js'
-const hashes = {
-  [diagrams]:'c7fdd78ac620642cb2f7f9836235b686cf98db0f4ce1018ff90b31fc709a4a71',
-  [pele]:'08a9555b91625f9ff5435aa8ca881e8ac8054f72237633af2a88e736afc514de',
-  'chat-markdown-math-typeset-jHGJLUnd.js':'6dd08d1db7d0fa810eb8f4515d641a8e037887d3268b7cc2223fecffdad1daad',
-  'katex-DlYvtVXh.js':'78ef36650f496c253cad2717d165a3f0e213e4ff297f06c3b156b9f7558f2b49',
-  [card]:'6f62bf4e721b5511528d5b8abd1b3bc8a9c8b42ce834d803584c63e1b96ffd9f',
-  [content]:'53f478b8079bb1a9db2af0b08260f5efb4f517ad7ca538b9ea498e367b48ab4b',
-  [viewer]:'519c9f136dfd896642d65b9a38eac809b3f453f3cc7b18c5bb8ab9193bd3c452',
-  [markdown]:'68b065542eb3df63c941e6eb2cefcb65a95721f757f3a6e64db598a81469920c'
+const hashes = JSON.parse(readFileSync(join(import.meta.dirname,'assets.json'),'utf8'))
+function asset(file,encoding) {
+  const bytes = readFileSync(join(assets,file))
+  if (createHash('sha256').update(bytes).digest('hex')!==hashes[file]) {
+    throw Error('Orca 原生组件版本已变化 '+file)
+  }
+  return encoding ? bytes.toString(encoding) : bytes
 }
 
 // Follow lexical references, including those in closures. Importing a whole
@@ -155,19 +154,16 @@ const bundle = await build({
     api.onLoad({filter:/.*/,namespace:'unavailable'},()=>({contents:'module.exports={}'}))
     api.onLoad({filter:/\/renderer\/assets\//},({path})=>{
       const file = basename(path)
-      const source = readFileSync(path,'utf8')
-      if (hashes[file] && createHash('sha256').update(source).digest('hex')!==hashes[file]) {
-        throw Error('Orca 原生组件版本已变化 '+file)
-      }
-      if (modules[file]) return {contents:modules[file](source)}
+      const source = asset(file,'utf8')
       if (/^App-/.test(file)) throw Error('意外引入桌面应用入口')
+      return {contents:modules[file] ? modules[file](source) : source}
     })
   }}]
 })
 // Keep just the native utilities used in these components and scope them to
 // the card. The desktop reset and theme must never style the rest of the board.
-const js = bundle.outputFiles[0].text
-const css = load('postcss').parse(readFileSync(join(assets,'I18nProvider-C_Qel-IU.css'),'utf8'))
+export const js = bundle.outputFiles[0].text
+const css = load('postcss').parse(asset('I18nProvider-C_Qel-IU.css','utf8'))
 const utilities = css.nodes.find(node=>node.name==='layer' && node.params==='utilities')
 const rules = utilities.nodes.filter(rule=>rule.selectors?.some(selector=>{
   // Tailwind emits :where(...) selectors for list spacing and bold-line margins.
@@ -182,38 +178,31 @@ for (const {identifier} of globals) {
   if (/^[A-Za-z_$]{1,2}$/.test(identifier.name)) throw Error('原生组件缺少依赖 '+identifier.name)
 }
 // Embed KaTeX's WOFF2 assets so formulas work offline in an isolated frame.
-const math = readFileSync(join(assets,'katex-DFBh95Kb.css'),'utf8')
+const math = asset('katex-DFBh95Kb.css','utf8')
   .replace(/url\(\.\/(KaTeX_[\w-]+\.woff2)\)/g,(_,font)=>
-    'url(data:font/woff2;base64,'+readFileSync(join(assets,font)).toString('base64')+')')
-const styles = math+'\n@scope (.chat-document,.bot-native){'+rules.join('\n')+'\n'+
-  readFileSync(join(assets,'use-mermaid-diagram-expand-CLd4QaoP.css'),'utf8')+
-  readFileSync(join(assets,'bot-item-status-name-DpFQoHZM.css'),'utf8')+'}'
-const output = js+'\nconst nativeSheet = new CSSStyleSheet()\nnativeSheet.replaceSync('+JSON.stringify(styles)+
-  ')\ndocument.adoptedStyleSheets = [...document.adoptedStyleSheets,nativeSheet]\n'
-// Local folder installs can opt into just chat Markdown. No Bot card or
-// changes to the plugin identity, permissions or stored read state.
-if (markdownOnly) {
-  const target = join(root,'panel/native-chat.generated.js')
+    'url(data:font/woff2;base64,'+asset(font).toString('base64')+')')
+export const styles = math+'\n@scope (.chat-document,.bot-native){'+rules.join('\n')+'\n'+
+  asset('use-mermaid-diagram-expand-CLd4QaoP.css','utf8')+
+  asset('bot-item-status-name-DpFQoHZM.css','utf8')+'}'
+if (!service) writePackage()
+
+function writePackage() {
+  const output = js+'\nconst nativeSheet = new CSSStyleSheet()\nnativeSheet.replaceSync('+JSON.stringify(styles)+
+    ')\ndocument.adoptedStyleSheets = [...document.adoptedStyleSheets,nativeSheet]\n'
+  const version = JSON.parse(readFileSync(join(root,'orca-plugin.json'),'utf8')).version
+  const release = join(root,'.orca/releases',version)
+  mkdirSync(release,{recursive:true,mode:0o700})
+  for (const file of ['panel','native','rail','actions.mjs','attachments.mjs','card-text.mjs','model.mjs',
+    'board.test.mjs','bot-badges.test.mjs','card-text.test.mjs','read-state.test.mjs',
+    'detail-markdown.test.mjs','read-state.mjs','sources.mjs','worker.mjs',
+    '任务看板.orcaboard','orca-plugin.json']) {
+    cpSync(join(root,file),join(release,file),{recursive:true,filter:path=>basename(path)!=='node_modules'})
+  }
+  // Local packages run the renderer directly in the panel.
+  rmSync(join(release,'panel/native-chat.generated.js'),{force:true})
+  writeFileSync(join(release,'native/prebuilt'),'')
+  const target = join(release,'panel/native-detail.js')
   writeFileSync(target+'.tmp',output)
   renameSync(target+'.tmp',target)
-  console.log('生成本机对话 Markdown',target,Buffer.byteLength(output),'bytes',rules.length,'条样式')
-  process.exit(0)
+  console.log(markdownOnly?'生成本机对话 Markdown':'生成本机 Bot 卡片',target,Buffer.byteLength(output),'bytes',rules.length,'条样式')
 }
-// Only the local installation contains the generated code. The source tree
-// ships a small fallback entry for Orca builds without this component set.
-const version = JSON.parse(readFileSync(join(root,'orca-plugin.json'),'utf8')).version
-const release = join(root,'.orca/releases',version)
-mkdirSync(release,{recursive:true,mode:0o700})
-for (const file of ['panel','rail','actions.mjs','attachments.mjs','card-text.mjs','model.mjs',
-  'board.test.mjs','bot-badges.test.mjs','card-text.test.mjs','read-state.test.mjs',
-  'detail-markdown.test.mjs','read-state.mjs','sources.mjs','worker.mjs',
-  '任务看板.orcaboard','orca-plugin.json']) {
-  cpSync(join(root,file),join(release,file),{recursive:true})
-}
-// The full package already embeds the document component.
-rmSync(join(release,'panel/native-chat.generated.js'),{force:true})
-const target = join(release,'panel/native-detail.js')
-writeFileSync(target+'.tmp',output)
-renameSync(target+'.tmp',target)
-console.log('生成本机 Bot 卡片',target,Buffer.byteLength(output),'bytes',rules.length,'条样式')
-

@@ -2,13 +2,16 @@ import {readBridge,completionState} from './read-state.mjs'
 import {collector,agentMessage,expandDetail} from './sources.mjs'
 import {build,summary,badge,syncReplies} from './model.mjs'
 import {navigate,replyHandler,showBoard} from './actions.mjs'
-import {restoreRail,railStatus,botBadgeStatus} from './rail/lifecycle.mjs'
+import {markdownService} from './native/client.mjs'
+import {pluginKey,restoreRail,railStatus,botBadgeStatus} from './rail/lifecycle.mjs'
 import {illustrationFor,imageChunk,imageInfo} from './attachments.mjs'
 
 export default function activate(orca) {
   const collect = collector(orca)
   const reply = replyHandler(undefined,orca.storage)
   const startup = restoreRail()
+  const markdown = pluginKey ? markdownService() : null
+  orca.panels.handle('markdown',input=>markdown?.request(input) ?? null)
   let board
   let refreshing
   const native = readBridge()

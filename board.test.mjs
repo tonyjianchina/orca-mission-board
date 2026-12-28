@@ -716,3 +716,19 @@ test('会话的工作区和 Agent 保留在元信息里，正文从助手回复�
   assert.equal(card.agent,'claude')
   assert.ok(!('detail' in card))
 })
+
+test('优先显示本机和配对主机设置的机器名，读取失败保留目录名称',async()=>{
+  const run = async (id,args)=>{
+    if (args[0]==='host' && args[1]==='name') {
+      if (id==='offline') throw Error('unavailable')
+      return {machineName:' 工作机 '}
+    }
+    return {hosts:[{kind:'local',id:'local',machineName:'便携机'},
+      {kind:'environment',id:'paired',name:'peer'},
+      {kind:'environment',id:'offline',name:'备用机'}],
+      bots:[],agents:[],worktrees:[],projects:[],workers:[]}
+  }
+  const feed = await collector({host:{call:async()=>({workspaces:[]})}},run)()
+  assert.deepEqual(feed.problems,[])
+  assert.deepEqual(feed.data.map(row=>row.host.name),['便携机','工作机','备用机'])
+})

@@ -1,0 +1,12 @@
+{
+  "name": "mission-board-native-tools",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "acorn": "8.15.0",
+    "esbuild": "0.27.7",
+    "eslint-scope": "8.4.0",
+    "jsdom": "26.1.0",
+    "postcss": "8.5.6"
+  }
+}

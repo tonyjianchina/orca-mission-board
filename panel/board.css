@@ -314,9 +314,9 @@ textarea {display:block;width:100%;margin:7px 0;padding:8px 10px;resize:vertical
 /* Restore Markdown markers: the native card stylesheet ships without list styles. */
 #drawer .markdown :is(ul,ol) {list-style-type:revert;list-style-position:revert}
 /* Native cards rely on their own utilities; set the markers explicitly too. */
-#drawer .bot-native .native-chat-markdown ul {list-style-type:disc}
-#drawer .bot-native .native-chat-markdown ol {list-style-type:decimal}
-#drawer .bot-native .native-chat-markdown :is(ul,ol) {list-style-position:outside}
+#drawer :is(.bot-native,.chat-document) .native-chat-markdown ul {list-style-type:disc}
+#drawer :is(.bot-native,.chat-document) .native-chat-markdown ol {list-style-type:decimal}
+#drawer :is(.bot-native,.chat-document) .native-chat-markdown :is(ul,ol) {list-style-position:outside}
 #drawer .markdown th {background:var(--bg)}
 #drawer #context details {padding:0}
 #children:not(:empty) {border-top:1px solid var(--hair);padding-top:14px}
@@ -716,3 +716,5 @@ body:has(#sidebarGrip.dragging) {user-select:none;cursor:col-resize}
 .diagram-viewer button:hover {background:var(--hover)}
 .diagram-viewer .diagram-scroll {max-height:calc(92vh - 76px);overflow:auto;overscroll-behavior:contain}
 .diagram-viewer .diagram-scroll svg {display:block;max-width:none;height:auto;margin:auto}
+.chat-document .html-preview {padding:12px;max-height:320px;overflow:auto;background:white;color:#222}
+.chat-document [hidden] {display:none!important}

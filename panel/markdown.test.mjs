@@ -146,3 +146,50 @@ test('原生模块不可用时保留公式、Mermaid 与 HTML 源码，不执行
   assert.equal(host.querySelector('iframe,script'),null)
   docs.clear()
 })
+
+test('GitHub 版保留数学、矢量图和工具栏，过滤脚本、内嵌资源与非网页链接',async()=>{
+  const {nativeFragment} = await import('./native-detail.js')
+  const fragment = nativeFragment(`<div class="native-chat-markdown">
+    <math><mi>x</mi></math><svg onload="run()"><path d="M1 1"/></svg>
+    <button aria-pressed="false">换行</button>
+    <style>body{display:none}</style><iframe></iframe><script>run()</script>
+    <img src="https://example.org/pixel"><a href="file:///tmp">file</a>
+    <a href="https://example.org">web</a></div>`)
+  assert.ok(fragment.querySelector('math mi'))
+  assert.ok(fragment.querySelector('svg path'))
+  assert.ok(fragment.querySelector('button[aria-pressed]'))
+  assert.equal(fragment.querySelector('style,iframe,script,img,[onload]'),null)
+  assert.deepEqual([...fragment.querySelectorAll('a[href]')].map(a=>a.textContent),['web'])
+  assert.throws(()=>nativeFragment('<div>unexpected</div>'))
+})
+
+test('异步原生结果不会覆盖新任务，等待和渲染失败时保留 Markdown-it',async()=>{
+  const {renderDocument} = await import('./native-detail.js')
+  const host = document.createElement('div')
+  const docs = detailDocuments(renderDocument)
+  let finish
+  globalThis.CSSStyleSheet = class { replaceSync() {} }
+  document.adoptedStyleSheets = []
+  window.orca = {plugin:{request:async (_,input)=>{
+    if (input.text===null) return 'p{}'
+    if (input.text==='旧') return new Promise(resolve=>{finish=resolve})
+    if (input.text==='**新**') return '<div class="native-chat-markdown">新结果</div>'
+    return null
+  }}}
+  const tick = ()=>new Promise(resolve=>setImmediate(resolve))
+  docs.show(host,'旧')
+  await tick()
+  docs.show(host,'**新**')
+  assert.equal(host.querySelector('strong').textContent,'新')
+  await tick()
+  finish('<div class="native-chat-markdown">旧结果</div>')
+  await tick()
+  assert.equal(host.textContent,'新结果')
+  docs.show(host,'- 保留列表')
+  await tick()
+  assert.ok(host.matches('.markdown'))
+  assert.equal(host.querySelector('li').textContent,'保留列表')
+  docs.clear()
+  delete window.orca
+  delete globalThis.CSSStyleSheet
+})
