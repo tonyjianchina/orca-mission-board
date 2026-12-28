@@ -1,7 +1,7 @@
 import {initial,select,short,lanes,fullyReplied,unansweredChoices,directoryFor} from './filter.js'
 import {$,active,button,el} from './dom.js'
 import {navigation} from './navigation.js'
-import {setupSidebar} from './sidebar.js'
+import {setupSidebars} from './sidebar.js'
 import {handleLinks,linkedText,webAddress} from './rich-text.js'
 import {clearImages,displayImages,previewImages} from './images.js'
 import {detailDocuments} from './documents.js'
@@ -20,7 +20,8 @@ const drafts = new Map()
 let triggerClass
 let reading = []
 const nav = navigation({changeScope,showGroups})
-setupSidebar(request,message)
+const drawerSize = setupSidebars(request,message)
+api.plugin.on('drawer-width',drawerSize.sync)
 let sending = false
 let lastError = ''
 handleLinks($('drawer'),api,message)
@@ -554,6 +555,7 @@ function closeDetail(restoreFocus=true) {
   clearCard()
   const card = $('board').querySelector('.card[aria-current=true]')
   card?.removeAttribute('aria-current')
+  drawerSize.cancel()
   $('drawer').hidden = true
   selected = null
   detail = null
@@ -577,6 +579,7 @@ function showDetail(r,trigger) {
   if (trigger) triggerClass = trigger.className
   drawer.className = r.lane
   drawer.hidden = false
+  drawerSize.refresh()
   drawer.querySelector('.sheet').scrollTop = 0
   if (trigger?.matches(':focus-visible')) $('close').focus({preventScroll:true})
 }

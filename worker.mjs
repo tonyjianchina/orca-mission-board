@@ -116,12 +116,7 @@ export default function activate(orca) {
   }
   orca.commands.register('showBoard',open)
   orca.panels.handle('wide',open)
-  orca.panels.handle('sidebarWidth',width=>serialize(async ()=>{
-    if (width == null) return (await orca.storage.get('sidebarWidth')) ?? null
-    if (!Number.isSafeInteger(width) || width <= 0) throw new Error('左侧栏宽度无效')
-    await orca.storage.set('sidebarWidth',width)
-    return width
-  }))
+  registerPanelWidths(orca,serialize)
   orca.panels.handle('snapshot',async (input,ctx)=>{
     if (!board || (input?.refresh && Date.now()-board.at > 2000)) await refresh()
     const {log,...snapshot} = summary(board,state?.seen || {})
@@ -173,4 +168,19 @@ export default function activate(orca) {
   })
   void refresh()
   setInterval(refresh,30000).unref()
+}
+
+export function registerPanelWidths(orca,serialize) {
+  for (const key of ['sidebarWidth','drawerWidth']) {
+    orca.panels.handle(key,width=>serialize(async ()=>{
+      if (width == null) return (await orca.storage.get(key)) ?? null
+      // A drawer width of zero restores its responsive default.
+      if (!Number.isSafeInteger(width) || width < (key==='drawerWidth' ? 0 : 1)) {
+        throw new Error('侧栏宽度无效')
+      }
+      await orca.storage.set(key,width)
+      if (key==='drawerWidth') orca.panels.post('drawer-width',width)
+      return width
+    }))
+  }
 }
