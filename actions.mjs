@@ -1,4 +1,4 @@
-import {createHash} from 'node:crypto'
+import {createHash,randomUUID} from 'node:crypto'
 import {constants} from 'node:fs'
 import {copyFile,lstat,mkdir,realpath} from 'node:fs/promises'
 import {homedir} from 'node:os'
@@ -34,12 +34,61 @@ export async function showBoard(run = cli, key = pluginKey, directory = join(hom
   return result
 }
 
-export async function navigate(orca, task, child, run = cli) {
+// Status changes reach every window. Only the focused rail can claim a
+// request, once, and only the worker supplies the actual destination.
+export function pairedNavigation(orca) {
+  let pending
+  orca.commands.register('navigatePaired',input=>{
+    if (!pending || input?.token!==pending.token) return null
+    if (!pending.claimed) {
+      if (input.result!==undefined) return null
+      pending.claimed = true
+      clearTimeout(pending.timer)
+      pending.timer = setTimeout(()=>pending.finish('timeout'),18000)
+      return pending.target
+    }
+    if (typeof input.result==='string') pending.finish(input.result)
+    return null
+  })
+  return (host,dest)=>{
+    if (pending) throw new Error('正在打开配对主机的任务，请稍候')
+    const token = randomUUID()
+    const target = {host,worktree:dest.id,session:dest.session}
+    return new Promise((resolve,reject)=>{
+      function finish(result) {
+        if (pending?.token!==token) return
+        clearTimeout(pending.timer)
+        pending = null
+        const reference = target.session
+          ? createHash('sha256').update(target.session).digest('hex').slice(0,12) : 'workspace'
+        console.info('看板配对跳转',reference,result)
+        if (result==='opened') {
+          resolve(target.session ? '已在本机打开原会话' : '已在本机打开配对主机的工作区')
+          return
+        }
+        const errors = {
+          unavailable:'请在 Orca 1.4.324 中启用看板活动栏，按 ⌘R 重新加载窗口后再试',
+          missing:'当前窗口找不到配对工作区，请检查侧栏中的主机连接',
+          timeout:'配对主机的会话标签页尚未同步，请刷新后重试',
+          cancelled:'窗口或工作区已切换，已停止跳转'
+        }
+        reject(new Error(errors[result] || '未能在当前窗口打开配对任务'))
+      }
+      pending = {token,target,finish,timer:setTimeout(()=>finish('unavailable'),3000)}
+      orca.host.call('statusBar.update',{id:'navigation',visible:false,text:token})
+        .catch(()=>finish('unavailable'))
+    })
+  }
+}
+
+export async function navigate(orca, task, child, run = cli, openPaired) {
   const dest = child == null ? task.jump : task.children?.[child]?.jump
   if (!dest) throw new Error('没有可用的跳转目标')
-  // Activating a worktree via the paired CLI would open it on the other Mac.
-  const pairedTree = dest.kind === 'worktree' && task.host !== 'local'
-  if (dest.kind === 'workspace' || dest.kind === 'remote' || pairedTree) {
+  if (task.host!=='local' && (['session','worktree','remote'].includes(dest.kind) ||
+      (dest.kind==='workspace' && dest.id.startsWith('folder:')))) {
+    return openPaired(task.host,dest)
+  }
+  if (dest.kind === 'workspace') {
     const result = await orca.host.call('workspace.open',{workspaceId:dest.id})
     if (!result.opened) throw new Error('工作区未打开')
     return task.host === 'local' ? '已打开工作区' : '已在本机打开配对主机的工作区'

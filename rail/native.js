@@ -61,3 +61,57 @@ function watchBoardReads(store, plugins, pluginKey) {
   const timer = setInterval(poll, 5000)
   return {pluginKey, poll, stop() { disposed = true; clearInterval(timer) }}
 }
+
+// Orca 1.4.324 bindings in App-B2mvEcb7: Eh is the sidebar's workspace
+// activation, no resolves tab ownership and Gi requests input focus.
+async function navigateBoardTask(plugins,pluginKey,token,current) {
+  const exchange = args=>plugins.invokeCommand({pluginKey,commandId:'navigatePaired',args})
+  try {
+    const target = await exchange({token})
+    if (!target) return
+    let result = 'failed'
+    try {
+      result = await selectBoardTask(target,()=>current() && document.hasFocus())
+    } finally {
+      await exchange({token,result})
+    }
+  } catch {
+    // The worker may have been replaced while the workspace was loading.
+  }
+}
+
+async function selectBoardTask({host,worktree,session},current) {
+  if (!current()) return 'cancelled'
+  const executionHostId = 'runtime:'+encodeURIComponent(host)
+  const opened = Eh(worktree,{
+    executionHostId,runtimeEnvironmentId:host,navigationIntent:'user-open',
+    providesInitialSurface:!!session
+  })
+  if (!opened) return 'missing'
+  const selected = state=>state.activeWorktreeId===worktree &&
+    state.activeWorkspaceExecutionHostId===executionHostId
+  // A cold workspace receives its remote tabs asynchronously. A user who
+  // moves on while that happens must never be pulled back into this tab.
+  const deadline = Date.now()+16000
+  while (Date.now()<deadline) {
+    const state = K.getState()
+    if (!current() || !selected(state)) return 'cancelled'
+    if (!session) return 'opened'
+    const tab = state.unifiedTabsByWorktree[worktree]?.find(item=>
+      item.worktreeId===worktree && item.contentType==='agent-session' &&
+      item.entityId===session && no(state,item)===executionHostId)
+    if (tab) {
+      state.focusGroup(worktree,tab.groupId)
+      state.activateTab(tab.id,{worktreeId:worktree})
+      state.setActiveTabType('agent-session',worktree)
+      const latest = K.getState()
+      const active = latest.getActiveTab(worktree)
+      if (!selected(latest) || active?.id!==tab.id || active.entityId!==session ||
+          no(latest,active)!==executionHostId) return 'failed'
+      Gi(tab.id)
+      return 'opened'
+    }
+    await new Promise(resolve=>setTimeout(resolve,100))
+  }
+  return 'timeout'
+}

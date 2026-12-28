@@ -1,7 +1,7 @@
 import {readBridge,completionState} from './read-state.mjs'
 import {collector,agentMessage,expandDetail} from './sources.mjs'
 import {build,summary,badge,syncReplies} from './model.mjs'
-import {navigate,replyHandler,showBoard} from './actions.mjs'
+import {navigate,pairedNavigation,replyHandler,showBoard} from './actions.mjs'
 import {markdownService} from './native/client.mjs'
 import {pluginKey,restoreRail,railStatus,botBadgeStatus} from './rail/lifecycle.mjs'
 import {illustrationFor,imageChunk,imageInfo} from './attachments.mjs'
@@ -148,7 +148,8 @@ export default function activate(orca) {
     return imageInfo(await illustrationFor(row))
   })
   orca.panels.handle('image',input=>imageChunk(find(input),input))
-  orca.panels.handle('jump',input=>navigate(orca,find(input),input.child))
+  const openPaired = pairedNavigation(orca)
+  orca.panels.handle('jump',input=>navigate(orca,find(input),input.child,undefined,openPaired))
   orca.panels.handle('mark',mark)
   orca.panels.handle('reply',async input=>{
     if (board.problems.length || Date.now()-board.at>90000) throw new Error('数据不完整，请先刷新')

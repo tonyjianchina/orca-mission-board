@@ -44,6 +44,7 @@ PRO_GROUPED = (
 DEPS = 'const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f='
 DEPS_END = ')))=>i.map(i=>d[i]);'
 PACKED_END = '.split("|").map(p=>"./"+p)'
+MIXED_END = '.split("|").map(p=>"./"+p+(p.endsWith(".css")?"":".js"))'
 NAME = re.compile(r'[A-Za-z0-9_.$-]+')
 # The optional Bot count adapter is an independent, explicit trial. Loading
 # the plugin or restoring the activity rail never installs this resource.
@@ -64,12 +65,12 @@ BADGE_RAIL_324 = (
     '1.4.324', RUNTIME,
     '38dde609b9e31b39aabf0e9ea90f3f88eb97fd1c907c384d5b786235c1d5ac98',
     '2337b411ad7041c3c9d35babf2dc096aad89ded2c640672bafbe8bf6e58a436f',
-    '95d8ce5b42f322a09b2650813afbd779e4a32ba898f9c707ef8d5171f9826b1e',
+    'ff2e43b1f2fbd246268ea1852986a1152da022e0406f03715ca9a6bb1b993440',
 )
 BADGE_GROUPED_324 = (
     *BADGE_RAIL_324[:3],
     'bd0741dfdd6d05cf9a59508a4c9175cc29ce2c318ca8c5ad867e5a8ccc54541e',
-    'f231150e05447b40c9aab12ea6cc2064a49e9300bb15c3cbbaeb83696246cac3',
+    '3a49726db701aadca3d4fed88b67fcf51c9467c4951d2f2caabf383c2476b1d7',
 )
 WORKTREE_FILE_324 = 'WorktreeList-C1WVeL5N.js'
 BADGE_RELEASE_324 = (
@@ -80,6 +81,8 @@ BADGE_RELEASE_324 = (
 # Previous, equal-length installations are valid inputs only. Neither these
 # hashes nor the optional Bot provider authorize a startup write.
 LEGACY_RAIL = frozenset((
+    '95d8ce5b42f322a09b2650813afbd779e4a32ba898f9c707ef8d5171f9826b1e',
+    'f231150e05447b40c9aab12ea6cc2064a49e9300bb15c3cbbaeb83696246cac3',
     'aa42fdf3d2b1399b34c05bf7148be72e6c458df3635afc277641470a53aad0f0',
     'c4121ed785213da88f56461832dadeb8bf03093ee9534e4dfb1f7c530cbf1f3b',
     'd09698abb7becd3c7f0fa8a01442347fb46308d60286596055e6793f956c5f9d',
@@ -150,9 +153,14 @@ def read_payload():
     # Only the 324 renderer has the verified K store binding and reducers.
     bridge = Path(__file__).with_name('native.js').read_text()
     edits = {
-        'let unsubscribe': 'let unsubscribe, bridge',
+        'let unsubscribe': 'let unsubscribe, bridge, lastNavigation',
         'setItem(null)': 'bridge?.stop(); bridge = null; setItem(null)',
         'setItem({pluginKey, count:Number(match[1]),': """
+          const token = state[pluginKey].navigation?.text
+          if (token && token !== lastNavigation) {
+            lastNavigation = token
+            if (document.hasFocus()) void navigateBoardTask(plugins,pluginKey,token,()=>!disposed)
+          }
           const unread = Number(counts.text.match(/([0-9]+) 未读/)?.[1] || 0)
           const sync = counts.text.includes(' 未读')
           if (bridge && (!sync || bridge.pluginKey !== pluginKey)) {
@@ -241,10 +249,12 @@ def dependency_table(line):
     """Accept only the exact flat array emitted by Vite. No JS evaluation."""
     require(line.startswith(DEPS) and line.endswith(DEPS_END), '依赖表结构已变化')
     value = line[len(DEPS):-len(DEPS_END)]
-    if value.endswith(PACKED_END):
-        names = json.loads(value[:-len(PACKED_END)])
+    if value.endswith((PACKED_END,MIXED_END)):
+        suffix = MIXED_END if value.endswith(MIXED_END) else PACKED_END
+        names = json.loads(value[:-len(suffix)])
         require(isinstance(names,str), '压缩依赖表类型异常')
-        paths = ['./'+name for name in names.split('|')]
+        paths = ['./'+name+('.js' if suffix==MIXED_END and not name.endswith('.css') else '')
+                 for name in names.split('|')]
     else:
         paths = json.loads(value)
     require(isinstance(paths,list) and paths and
@@ -274,6 +284,13 @@ def plan(source, allow_reads=True):
     if require_read:
         require('let e=K.getState();return e.agentStatusByPaneKey.projection.' in base,
                 '原生已读状态接口已变化')
+        require('n as Eh,' in base and 'worktree-activation-CvBPP1uX.js' in base
+                and 'VW as no,' in base and 'Sj as Gi,' in base, '原生跳转接口已变化')
+        # Omit the repeated JS extension to fit the navigation bridge in the
+        # original ASAR slot. Retain every CSS entry and verify every index.
+        names = '|'.join(path[2:].removesuffix('.js') for path in paths)
+        packed = DEPS+json.dumps(names)+MIXED_END+DEPS_END
+        require(dependency_table(packed)==paths, '跳转依赖表还原校验失败')
     patched = padded(read_payload()) if require_read else previous
     # Electron's ASAR URL loader uses the header size even for unpacked
     # files. Keep the four reversible edits and pad inside the last block.

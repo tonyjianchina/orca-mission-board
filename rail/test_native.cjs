@@ -33,7 +33,8 @@ const {marks,reads} = vm.runInNewContext(native)
 const entry = process.env.BOARD_TEST_DIR
   ? fs.readFileSync(path.join(assets,'App-B2mvEcb7.js'),'utf8').split('async function syncBoardReads(').pop()
   : fs.readFileSync(path.join(__dirname,'native.js'),'utf8').split('async function syncBoardReads(').pop()
-const sync = vm.runInNewContext('async function syncBoardReads('+entry.split('/*mission-board:end*/')[0]+'\nsyncBoardReads')
+const bridgeSource = 'async function syncBoardReads('+entry.split('/*mission-board:end*/')[0]
+const sync = vm.runInNewContext(bridgeSource+'\nsyncBoardReads')
 function createStore(agents,pluginKey) {
   let state
   const set = fn => { state={...state,...fn(state)} }
@@ -47,7 +48,63 @@ function createStore(agents,pluginKey) {
 
 module.exports = {createStore}
 
+async function testNavigation(pluginKey) {
+  const {navigate,pairedNavigation} = await import('../actions.mjs')
+  const worktree = 'repo::/project'
+  const host = 'peer'
+  const wanted = {id:'tab-2',groupId:'split',worktreeId:worktree,entityId:'second',
+    executionHostId:'runtime:peer',contentType:'agent-session'}
+  const sibling = {...wanted,id:'tab-1',entityId:'first'}
+  const tabs = [{...wanted,id:'local',executionHostId:'local'},sibling]
+  const state = {
+    unifiedTabsByWorktree:{[worktree]:tabs},
+    focusGroup(id,group){assert.equal(id,worktree);assert.equal(group,wanted.groupId)},
+    activateTab(id){this.active = tabs.find(tab=>tab.id===id)},
+    setActiveTabType(type){assert.equal(type,'agent-session')},
+    getActiveTab(){return this.active}
+  }
+  const focused = []
+  const bindings = {
+    document:{hasFocus:()=>true},K:{getState:()=>state},no:(_,tab)=>tab.executionHostId,
+    Gi:id=>focused.push(id),setTimeout,
+    Eh(id,options) {
+      assert.equal(options.runtimeEnvironmentId,host)
+      assert.equal(options.executionHostId,wanted.executionHostId)
+      state.activeWorktreeId = id
+      state.activeWorkspaceExecutionHostId = options.executionHostId
+      return {primaryTabId:null}
+    }
+  }
+  const receive = vm.runInNewContext(bridgeSource+'\nnavigateBoardTask',bindings)
+  let exchange
+  const plugins = {invokeCommand:({args})=>exchange(args)}
+  const orca = {
+    commands:{register:(_,handler)=>{exchange=handler}},
+    host:{call:async (name,input)=>{
+      assert.equal(name,'statusBar.update')
+      await receive(plugins,pluginKey,input.text,()=>true)
+    }}
+  }
+  const open = pairedNavigation(orca)
+  const task = {host,jump:{kind:'session',id:worktree,session:'second'}}
+  const jump = ()=>navigate(orca,task,null,assert.fail,open)
+  const cold = jump()
+  setTimeout(()=>tabs.push(wanted),20)
+  assert.match(await cold,/原会话/)
+  assert.equal(state.active,wanted)
+  state.active = sibling
+  await jump()
+  assert.equal(state.active,wanted)
+  tabs.pop()
+  const cancelled = jump()
+  setTimeout(()=>{state.activeWorktreeId='elsewhere'},20)
+  await assert.rejects(cancelled,/停止跳转/)
+  assert.deepEqual(focused,['tab-2','tab-2'])
+  console.log('Paired navigation: delayed tab, sibling, wrong host and cancellation passed')
+}
+
 async function run(pluginKey) {
+  await testNavigation(pluginKey)
   const {readBridge} = await import('../read-state.mjs')
   const bridge = readBridge()
   const rows = ['a','b','c'].map(id=>({id,lane:'done',at:101,

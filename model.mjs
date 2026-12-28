@@ -165,11 +165,16 @@ function hostRows(source, now, retained) {
     const owner = isBot ? a.workspace : a.repo || space?.project || a.workspace || a.agent
     const chat = isBot && chats.get(session)
     const text = agentText(a,owner,chat?.botId===botIds.get(a.workspace) ? chat : null)
-    const jump = isBot && session && a.kind === 'chat'
+    let jump = isBot && session && a.kind === 'chat'
       ? {kind:'chat',bot:botIds.get(a.workspace),session}
       : space?.jump || (a.worktreeId
         ? (a.worktreeId.startsWith('folder:') ? {kind:'workspace',id:a.worktreeId} : {kind:'worktree',id:a.worktreeId})
         : null)
+    // The renderer indexes remote tabs by the runtime's worktree ID. The
+    // SDK may have replaced it with an identity selector in the directory.
+    if (!isBot && host.id!=='local' && a.kind==='chat' && session && a.worktreeId) {
+      jump = {kind:'session',id:a.worktreeId,session}
+    }
     const native = lane==='done' ? nativeTurn(host,a,session) : undefined
     if (parent && (parent.lane !== 'done' || lane === 'done')) {
       if (parent.lane==='done' && session===parent.session && a.kind==='chat') {

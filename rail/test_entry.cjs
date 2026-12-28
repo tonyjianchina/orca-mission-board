@@ -40,6 +40,8 @@ async function test(slots,menu,pluginKey) {
   const calls = []
   const directory = path.join(path.dirname(assets),'任务看板')
   let syncCount = 0
+  const tokens = []
+  let focused = false
   let notify,fail=false
   const plugins = {
     statusBarState:async()=>state(0),
@@ -49,6 +51,10 @@ async function test(slots,menu,pluginKey) {
     },
     async invokeCommand(command) {
       assert.equal(command.pluginKey,pluginKey)
+      if (command.commandId==='navigatePaired') {
+        tokens.push(command.args.token)
+        return null
+      }
       if (command.commandId==='syncRead') {
         syncCount++
         assert.equal(command.args.turns.length,0)
@@ -86,7 +92,9 @@ async function test(slots,menu,pluginKey) {
   for (const [before,after] of bindings) {
     if (Object.hasOwn(context,before)) globals[after]=context[before]
   }
-  const Rail = vm.runInNewContext(hook+'\n'+code,{window:context.window,setInterval,clearInterval,...globals})
+  const Rail = vm.runInNewContext(hook+'\n'+code,{
+    window:context.window,document:{hasFocus:()=>focused},setInterval,clearInterval,...globals
+  })
   let tree
   await act(async()=>{tree=create(React.createElement(Rail,{listVisible:false}))})
   const buttons = ()=>tree.root.findAllByType('button')
@@ -114,6 +122,17 @@ async function test(slots,menu,pluginKey) {
     pluginKey = 'another-org.mission-board'
     await act(async()=>notify(state(1,true,3)))
     assert.equal(syncCount,3)
+    if (hook.includes('navigateBoardTask')) {
+      const signal = state(1,true,3)
+      signal[pluginKey].navigation = {visible:false,text:'background'}
+      await act(async()=>notify(signal))
+      focused = true
+      await act(async()=>notify(signal))
+      signal[pluginKey].navigation.text = 'fresh'
+      await act(async()=>notify(signal))
+      await act(async()=>notify(signal))
+      assert.deepEqual(tokens,['fresh'])
+    }
     await act(async()=>tile().props.onClick())
     assert.equal(calls[1][3],pluginKey)
     const duplicate = state(1,true,3)

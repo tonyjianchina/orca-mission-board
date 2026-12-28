@@ -7,7 +7,7 @@ import {imageInfo,imageChunk,latestIllustration} from './attachments.mjs'
 import {build,summary,badge,syncReplies} from './model.mjs'
 import {collector,day} from './sources.mjs'
 import {initial,select,directoryFor,ownerKey,searchDirectory} from './panel/filter.js'
-import {navigate,replyHandler,showBoard} from './actions.mjs'
+import {navigate,pairedNavigation,replyHandler,showBoard} from './actions.mjs'
 import {findPython,installationKey} from './rail/lifecycle.mjs'
 
 const accepted = {status:'accepted',receipt:{orcaSessionId:'thread',requestId:'request'}}
@@ -292,32 +292,50 @@ test('本机工作树和 Bot 主页使用对应的跳转路由',async()=>{
   const run = async (...args)=>calls.push(args)
   const orca = {host:{call:async (...args)=>{calls.push(args);return {opened:true}}}}
   await navigate(orca,{host:'local',jump:{kind:'worktree',id:'repo::/tree'}},null,run)
-  await navigate(orca,{host:'peer',jump:{kind:'worktree',id:'repo::/tree'}},null,run)
   await navigate(orca,{host:'local',jump:{kind:'bot',bot:'a'}},null,run)
   assert.deepEqual(calls,[
     ['local',['worktree','activate','--worktree','id:repo::/tree']],
-    ['workspace.open',{workspaceId:'repo::/tree'}],
     ['local',['open','--new-window','--bot','a']]
   ])
 })
 
-test('配对主机工作区在本机窗口打开，由本机 workspace.open 解析',async()=>{
-  const calls = []
-  const orca = {host:{call:async (...args)=>{calls.push(args);return {opened:true}}}}
-  const message = await navigate(orca,{host:'peer',jump:{kind:'remote',id:'repo::/Users/x/项目'}},null,
-    async (...args)=>{throw new Error('走 CLI 只会打开到配对主机窗口: '+args)})
-  assert.equal(calls.length,1)
-  assert.deepEqual(calls[0],['workspace.open',{workspaceId:'repo::/Users/x/项目'}])
-  assert.match(message,/本机/)
-  calls.length = 0
-  const child = await navigate(orca,{host:'peer',children:[{jump:{kind:'worktree',id:'repo::/b'}}]},0,async (...args)=>{
-    throw new Error('走 CLI 只会打开到配对主机窗口: '+args)
-  })
-  assert.deepEqual(calls,[['workspace.open',{workspaceId:'repo::/b'}]])
-  assert.equal(child,message)
-  await assert.rejects(
-    ()=>navigate({host:{call:async()=>({opened:false})}},{host:'peer',jump:{kind:'remote',id:'repo::/b'}},null,async()=>{}),
-    /工作区未打开/)
+test('配对项目保留原始工作树和会话 ID，主卡与派发子任务都按会话定位',()=>{
+  const other = {...remote.agents[0],orcaSessionId:'other'}
+  const feed = {...remote,agents:[...remote.agents,other]}
+  const {rows} = build({data:[feed],problems:[]},now)
+  const row = rows.find(r=>r.session==='other')
+  const child = rows.find(r=>r.session==='thread').children[0]
+  assert.deepEqual(row.jump,{kind:'session',id:'repo::/a',session:'other'})
+  assert.deepEqual(child.jump,{kind:'session',id:'repo::/a',session:'worker'})
+})
+
+test('只有当前窗口可领取一次跳转，过期回执、并发点击和缺失工作区不会误报成功',async()=>{
+  let exchange,signal
+  const orca = {commands:{register(name,handler){
+    assert.equal(name,'navigatePaired')
+    exchange = handler
+  }},host:{call:async (name,input)=>{
+    assert.equal(name,'statusBar.update')
+    signal = input
+  }}}
+  const open = pairedNavigation(orca)
+  const task = {host:'peer',jump:{kind:'remote',id:'repo::/a'},
+    children:[{jump:{kind:'worktree',id:'repo::/b'}}]}
+  const jump = child=>navigate(orca,task,child,assert.fail,open)
+  const first = jump()
+  assert.equal(signal.visible,false)
+  const token = signal.text
+  assert.equal(exchange({token:'old'}),null)
+  assert.deepEqual(exchange({token}),{host:'peer',worktree:'repo::/a',session:undefined})
+  assert.equal(exchange({token}),null)
+  await assert.rejects(jump(0),/正在打开/)
+  exchange({token,result:'opened'})
+  assert.match(await first,/本机/)
+  const second = jump(0)
+  assert.equal(exchange({token,result:'opened'}),null)
+  assert.equal(exchange({token:signal.text}).worktree,'repo::/b')
+  exchange({token:signal.text,result:'missing'})
+  await assert.rejects(second,/找不到配对工作区/)
 })
 
 test('重复打开复用同一文件，只隐藏精确匹配的本机看板文件夹',async t=>{

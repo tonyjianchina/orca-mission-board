@@ -516,7 +516,7 @@ function displayDetail(r,data,native) {
   $('compose').classList.toggle('other',replyCount>0)
   $('compose').dataset.number = replyCount ? replyCount+1 : ''
   $('reply').placeholder = replyCount ? '其他…' : '写下你的回复…'
-  const target = data.target==='chat' ? '原会话 ↗' : data.target==='bot' ? 'Bot ↗' : '工作区 ↗'
+  const target = ['chat','session'].includes(data.target) ? '原会话 ↗' : data.target==='bot' ? 'Bot ↗' : '工作区 ↗'
   $('jump').textContent = (r.host==='local'?'':'配对主机 · ')+target
   const description = data.detail || (r.context!==data.context ? r.context : '')
   documents.show($('description'),description)
