@@ -8,7 +8,7 @@ import {build,summary,badge,syncReplies} from './model.mjs'
 import {collector,day} from './sources.mjs'
 import {initial,select,directoryFor,ownerKey,searchDirectory} from './panel/filter.js'
 import {navigate,replyHandler,showBoard} from './actions.mjs'
-import {installationKey} from './rail/lifecycle.mjs'
+import {findPython,installationKey} from './rail/lifecycle.mjs'
 
 const accepted = {status:'accepted',receipt:{orcaSessionId:'thread',requestId:'request'}}
 const now = 1798289000000
@@ -230,6 +230,17 @@ test('跳转仅使用工作进程解析的会话、工作区、固定看板，�
   assert.deepEqual(calls[0],['local',['plugin','open','local.mission-board','--panel','board']])
   assert.deepEqual(calls[1],['peer',['bot','chats','open','thread','--bot','a','--focus']])
   assert.deepEqual(calls[2],['workspace.open',{workspaceId:'identity:one'}])
+})
+
+test('活动栏可从精简 PATH 启动系统 Python，跳过无效解释器和相对目录',async()=>{
+  const detect = (available,path='/usr/bin:/bin')=>findPython(async file=>{
+    if (file!==available) throw new Error('unavailable')
+  },path)
+  assert.equal(await detect('/usr/bin/python3'),'/usr/bin/python3')
+  assert.equal(await detect('/opt/homebrew/bin/python3'),'/opt/homebrew/bin/python3')
+  assert.equal(await detect('/usr/local/bin/python3',''),'/usr/local/bin/python3')
+  assert.equal(await detect('/custom/bin/python3',':.:/custom/bin'),'/custom/bin/python3')
+  assert.equal(await detect('python3',':.'),null)
 })
 
 test('只有 Orca 当前安装的看板可启用活动栏，面板命令使用同一个插件键',async t=>{

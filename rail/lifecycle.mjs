@@ -1,8 +1,10 @@
 import {execFile} from 'node:child_process'
-import {readFileSync,realpathSync} from 'node:fs'
+import {constants,readFileSync,realpathSync} from 'node:fs'
+import {access} from 'node:fs/promises'
 import {homedir} from 'node:os'
-import {basename,dirname,join} from 'node:path'
+import {basename,delimiter,dirname,isAbsolute,join} from 'node:path'
 import {fileURLToPath} from 'node:url'
+import {promisify} from 'node:util'
 
 const plugins = join(homedir(),'Library/Application Support/orca/plugins')
 
@@ -24,14 +26,42 @@ export function installationKey(root, directory = plugins) {
 export const pluginKey = import.meta.url.startsWith('file:')
   ? installationKey(dirname(dirname(fileURLToPath(import.meta.url)))) : null
 
+const run = promisify(execFile)
+
+async function probePython(path) {
+  await access(path,constants.X_OK)
+  await run(path,['-IB','-c','import sys; sys.exit(sys.version_info < (3, 9))'],{timeout:3000})
+}
+
+export async function findPython(probe = probePython, path = process.env.PATH || '') {
+  // Finder-launched workers can have a minimal PATH. Prefer standalone
+  // installations before Apple's developer-tools shim.
+  const directories = new Set(['/usr/local/bin','/opt/homebrew/bin','/usr/bin',...path.split(delimiter)])
+  for (const directory of directories) {
+    if (!isAbsolute(directory)) continue
+    const python = join(directory,'python3')
+    try {
+      await probe(python)
+      return python
+    } catch { /* Missing, broken or too old. Only retry the probe, never startup. */ }
+  }
+  return null
+}
+
 export async function restoreRail() {
   // New point releases must pass the isolated loader and rail checks first.
   if (!pluginKey) {
     return {active:false,notice:'当前运行目录未识别为正式看板，已保留左下角入口'}
   }
   const script = fileURLToPath(new URL('./restore.py',import.meta.url))
+  const python = await findPython()
+  if (!python) {
+    const notice = '看板活动栏未启用，已保留左下角入口 · 找不到可用的 Python 3.9 或更高版本'
+    console.warn(notice)
+    return {active:false,notice}
+  }
   return new Promise(resolve=>{
-    execFile('/opt/homebrew/bin/python3',['-IB',script,'startup'],
+    execFile(python,['-IB',script,'startup'],
       {timeout:30000,maxBuffer:16384}, (error,out)=>{
         let result
         try { result = JSON.parse(out) } catch { /* interrupted or missing runtime */ }

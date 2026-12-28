@@ -44,17 +44,19 @@ Orca 1.4.324 可从本机已安装的客户端构建带原生卡片的看板。�
 npm install --prefix .orca/native-detail --no-audit --no-fund --save-exact acorn@8.15.0 eslint-scope@8.4.0 esbuild@0.27.7 postcss@8.5.6
 node native/build.mjs
 npm install --prefix .orca --no-save --no-package-lock --ignore-scripts jsdom@31.3.0
-orca plugin test .orca/releases/1.3.5 --json
-orca plugin check .orca/releases/1.3.5 --json
+orca plugin test .orca/releases/1.3.6 --json
+orca plugin check .orca/releases/1.3.6 --json
 ```
 
-将 `.orca/releases/1.3.5` 作为本机插件目录安装。生成的客户端代码只保存在本机，源码目录默认加载通用版。
+将 `.orca/releases/1.3.6` 作为本机插件目录安装。生成的客户端代码只保存在本机，源码目录默认加载通用版。
 
 ### 通用安装
 
 在 macOS 的 Orca 1.4.323 或 1.4.324 中，从 GitHub 仓库或本地目录安装并启用插件。GitHub 安装的键为 `<publisher>.mission-board`（本仓库为 `tonyjianchina.mission-board`），本地目录安装的键为 `local.mission-board`。两种方式都会在插件启动时自动检查并尝试安装左侧活动栏入口。源码目录和开发加载会跳过安装。
 
-活动栏使用 `/opt/homebrew/bin/python3` 和 `/opt/homebrew/bin/node`，会修改 Orca.app 内的活动栏脚本。首次安装或更新后，已打开的窗口按 ⌘R 重新加载即可看到入口。检查失败时仍可点左下角任务计数或使用命令。若有多个看板同时发布活动栏状态，请只启用其中一个，以便已读同步能确定目标。
+活动栏安装需要 Python 3.9 或更高版本和 Node.js。插件会分别在 `/usr/local/bin`、`/opt/homebrew/bin`、`/usr/bin` 和 `PATH` 中的其他绝对目录查找并试运行 `python3` 和 `node`。例如，使用系统的 `/usr/bin/python3` 和 `/usr/local/bin/node` 即可，无需安装 Homebrew。缺少运行环境时，左下角保留入口，悬停可查看原因。
+
+安装入口会修改 Orca.app 内的活动栏脚本。首次安装或更新后，已打开的窗口按 ⌘R 重新加载即可看到入口。检查失败时仍可点左下角任务计数或使用命令。若有多个看板同时发布活动栏状态，请只启用其中一个，以便已读同步能确定目标。
 
 ## 活动栏入口（rail/restore.py）
 

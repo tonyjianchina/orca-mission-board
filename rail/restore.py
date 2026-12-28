@@ -17,7 +17,6 @@ import tempfile
 
 APP = Path('/Applications/Orca.app')
 BACKUPS = Path.home()/'Documents/备份/Orca/mission-board'
-NODE = '/opt/homebrew/bin/node'
 IDENT = r'[a-zA-Z_$][a-zA-Z0-9_$]*'
 START = '/*mission-board:rail-v2*/'
 END = '/*mission-board:end*/'
@@ -113,7 +112,31 @@ def single(pattern, text, label):
     return matches[0]
 
 
+def find_node():
+    # GUI workers may omit /usr/local/bin and Homebrew from PATH. Ignore
+    # empty and relative entries so the workspace cannot supply ./node.
+    directories = ['/usr/local/bin', '/opt/homebrew/bin', '/usr/bin',
+                   *os.environ.get('PATH', '').split(os.pathsep)]
+    for directory in dict.fromkeys(directories):
+        if not os.path.isabs(directory):
+            continue
+        binary = shutil.which('node', path=directory)
+        if not binary:
+            continue
+        try:
+            probe = subprocess.run([binary, '--version'], capture_output=True, timeout=3)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if probe.returncode == 0 and probe.stdout.startswith(b'v'):
+            return binary
+    return None
+
+
+NODE = find_node()
+
+
 def check_module(data):
+    require(NODE, '找不到可用的 Node.js')
     check = subprocess.run([NODE, '--input-type=module', '--check'], input=data,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
     require(check.returncode == 0, '渲染模块语法检查失败')

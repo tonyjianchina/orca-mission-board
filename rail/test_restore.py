@@ -51,6 +51,33 @@ class RailTest(unittest.TestCase):
     def apply(self,mode='install',hook=None):
         return patch.restore(self.app,self.backups,mode,hook)
 
+    def test_startup_without_homebrew(self):
+        # Simulate the Air's /usr/local/bin/node even when the test host has
+        # only Homebrew. Run the real Node probe, syntax check and fixture swap.
+        local = self.app.parent/'usr/local/bin/node'
+        local.parent.mkdir(parents=True)
+        local.symlink_to(patch.NODE)
+        def lookup(name, *, path):
+            self.assertEqual(name,'node')
+            return str(local) if path=='/usr/local/bin' else None
+        with override.dict(os.environ,PATH='/usr/bin:/bin'), override.object(shutil,'which',lookup):
+            node = patch.find_node()
+            self.assertEqual(node,str(local))
+            with override.object(patch,'NODE',node):
+                self.assertEqual(self.apply('startup')['state'],'installed')
+                self.assertEqual(self.apply('startup')['state'],'present')
+                self.assertEqual(self.apply('remove')['state'],'removed')
+                self.assertEqual(self.target.read_bytes(),self.original)
+
+    def test_missing_node_stops_before_write(self):
+        with override.dict(os.environ,PATH=':.:bin'), override.object(shutil,'which',return_value=None) as lookup:
+            self.assertIsNone(patch.find_node())
+            self.assertTrue(all(os.path.isabs(call.kwargs['path']) for call in lookup.call_args_list))
+        with override.object(patch,'NODE',None), self.assertRaisesRegex(patch.Incompatible,'Node.js'):
+            self.apply('startup')
+        self.assertFalse(self.backups.exists())
+        self.assertEqual(self.target.read_bytes(),self.original)
+
     def badge_fixture(self):
         if self.version=='1.4.324':
             filename,self.badge_release = patch.BADGE_FILE_324,patch.BADGE_RELEASE_324
