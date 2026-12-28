@@ -309,7 +309,8 @@ export function summary(board, read) {
     schedule:row.lane==='waiting' ? row.schedule : null,
     workspace:row.workspace || (row.children || []).map(c=>c.workspace).join(' '),
     read:row.lane==='done' && read[row.id]===row.at,
-    jump:!!row.jump,canReply:!!row.canReply,revision:row.question?.revision || null
+    jump:!!row.jump,target:row.jump?.kind || null,
+    canReply:!!row.canReply,revision:row.question?.revision || null
   }))}
 }
 

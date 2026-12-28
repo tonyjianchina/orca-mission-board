@@ -351,9 +351,21 @@ function syncCombined(locked,hidden) {
   $('submitAll').textContent = answers.length>1 ? '一起提交' : '提交所选'
 }
 
+function syncJump(row) {
+  const jump = $('jump')
+  jump.hidden = !row?.jump
+  if (jump.hidden) return
+  const kind = row.target ?? detail?.target
+  const target = {chat:'原会话 ↗',session:'原会话 ↗',history:'查看会话记录',bot:'Bot ↗'}[kind] || '工作区 ↗'
+  jump.textContent = (row.host==='local'?'':'配对主机 · ')+target
+}
+
 function syncDetail() {
-  if (!selected || !detail) return
+  if (!selected) return
   const row = board.rows.find(r=>r.id===selected.id)
+  // Navigation uses the current task ID. Replies and child indices belong to the loaded revision.
+  syncJump(row)
+  if (!detail) return
   const sameVersion = row && row.at===selected.at && row.revision===detail.revision
   const accepted = fullyReplied(detail.choices,detail.receipts)
   const waiting = row?.lane==='waiting' && row.replied
@@ -375,7 +387,6 @@ function syncDetail() {
   const blocked = stale || !!lastError || board.problems.length>0 || Date.now()-board.at>90000
   if (!blocked && $('feedback').classList.contains('sync')) feedback('')
   const locked = blocked || sending || !!detail.receipts.manual
-  $('jump').hidden = stale || !row?.jump
   updateReading()
   for (const b of $('children').querySelectorAll('button')) b.disabled = stale
   $('compose').hidden = !selected.canReply || ((accepted || waiting) && !$('reply').value)
@@ -545,8 +556,6 @@ function displayDetail(r,data,native) {
   $('compose').classList.toggle('other',replyCount>0)
   $('compose').dataset.number = replyCount ? replyCount+1 : ''
   $('reply').placeholder = replyCount ? '其他…' : '写下你的回复…'
-  const target = {chat:'原会话 ↗',session:'原会话 ↗',history:'查看会话记录',bot:'Bot ↗'}[data.target] || '工作区 ↗'
-  $('jump').textContent = (r.host==='local'?'':'配对主机 · ')+target
   const description = data.detail || (r.context!==data.context ? r.context : '')
   documents.show($('description'),description)
   $('background').hidden = !description
@@ -643,7 +652,8 @@ async function openDetail(r,trigger,stepping=false) {
   $('context').textContent = '正在读取…'
   $('children').replaceChildren()
   $('choices').replaceChildren()
-  for (const id of ['combined','compose','background','completion','reading','jump','progress']) $(id).hidden = true
+  for (const id of ['combined','compose','background','completion','reading','progress']) $(id).hidden = true
+  syncJump(r)
   $('reply').value = drafts.get(draftKey(r)) || ''
   showDetail(r,trigger)
   try {
