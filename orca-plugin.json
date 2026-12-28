@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "mission-board",
   "name": "任务看板",
-  "version": "1.4.7",
+  "version": "1.4.8",
   "description": "按状态查看各主机的 Bot 事项、Agent 和工作区，可按主机、Bot 和项目切换分组。",
   "engines": {
     "orca": ">=1.4.323"
