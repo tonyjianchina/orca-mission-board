@@ -127,6 +127,25 @@ test('原始消息、系统输出、路径、联系方式和凭据不进入列�
   }
 })
 
+test('旧完成事项不再遮蔽主对话会话，标题显示为主对话',async()=>{
+  const oldDone = {...item,uid:'old',number:81,status:'done',closedAt:now-86400000-1,
+    chat:{id:'aaaaaaaa',kind:'home',title:'Home'}}
+  const agents = [{...agent('aaaaaaaa'),state:'done'}]
+  let chatCalls = 0
+  const read = collector({host:{call:async()=>({workspaces:[]})}},async (host,args)=>{
+    if (args[1]==='chats') {
+      chatCalls++
+      return {chats:[{id:'aaaaaaaa',title:'Home',home:true,homeOf:'owner',
+        lastActivityAt:now,lastAsked:'继续'}]}
+    }
+    if (args[1]==='item') return {items:args.includes('done') ? [oldDone] : []}
+    return {hosts:[],bots:[bot],agents,worktrees:[],workers:[]}
+  })
+  const b = summary(build(await read(),now),{})
+  assert.equal(chatCalls,1)
+  assert.deepEqual(b.rows.map(r=>[r.lane,r.title]),[['done','主对话']])
+})
+
 test('事项已结束而同一聊天仍在工作时，补查聊天标题并单独显示',async()=>{
   const finished = {...item,status:'done',closedAt:now-60000}
   const read = collector({host:{call:async()=>({workspaces:[]})}},async (host,args)=>{

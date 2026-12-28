@@ -79,7 +79,7 @@ export function itemText(item,lane,owner) {
 
 export function agentText(agent,owner,chat,session) {
   const subject = specificTitle(agent.title,owner,agent.workspace,agent.agent) ||
-    specificTitle(chat?.title,owner,agent.workspace,agent.agent)
+    (chat?.home ? '主对话' : specificTitle(chat?.title,owner,agent.workspace,agent.agent))
   const excerptedRequest = distinct(chat?.subject || '',subject,owner)
   const request = excerptedRequest ? '近期请求 · ' + excerptedRequest : ''
   const update = distinct(progress(agent.lastAssistantMessage),subject,excerptedRequest,owner)

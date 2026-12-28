@@ -74,7 +74,10 @@ function required(response, field) {
 async function chatSubjects(query,bots,agents,items,workers) {
   const botIds = new Map(bots.map(bot=>[bot.name,bot.id]))
   const linked = new Set(items.filter(i=>i.status!=='done').map(i=>i.chat?.id))
-  const completed = new Set(items.filter(i=>i.status==='done').map(i=>i.chat?.id))
+  // Only a recent done item replaces its session card. Older summaries are
+  // not shown in the board and must not hide the session's chat metadata.
+  const completed = new Set(items.filter(i=>i.status==='done' &&
+    i.closedAt >= Date.now()-day).map(i=>i.chat?.id))
   const refs = new Set(items.filter(i=>i.status!=='done').flatMap(i=>(i.links || []).flatMap(l=>[l.ref,l.latest])).filter(Boolean))
   for (const w of workers) {
     if (refs.has(w.dispatch)) linked.add(w.endpoint?.replace(/^structured:/,''))
@@ -93,7 +96,8 @@ async function chatSubjects(query,bots,agents,items,workers) {
     try {
       const chats = required(await query('bot','chats','--bot',botId),'chats')
       return chats.filter(c=>!c.closed && sessions.has(c.id)).map(c=>({
-        id:c.id, botId, title:specificTitle(c.title),
+        id:c.id, botId, home:c.home===true || c.homeOf==='owner',
+        title:c.home ? '' : specificTitle(c.title),
         subject:Math.abs(c.lastActivityAt-sessions.get(c.id)) < 60000 ? requestSubject(c.lastAsked) : ''
       }))
     } catch {
