@@ -1,6 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {JSDOM} from 'jsdom'
+import {readFileSync} from 'node:fs'
 
 const dom = new JSDOM('<!doctype html><body>')
 globalThis.window = dom.window
@@ -60,4 +61,88 @@ test('空文本清空容器', () => {
   renderMarkdown('', host)
   assert.equal(host.querySelector('table'), null)
   assert.equal(host.textContent, '')
+})
+
+test('独占一段的加粗小标题与普通行内加粗分开排版', () => {
+  const host = renderMarkdown('**需求重组（按领域）**\n\n- **需求** 清单\n\n**查重** 合并\n\n**甲** 和 **乙**')
+  assert.equal(host.querySelectorAll('[data-bold-line]').length,1)
+  assert.equal(host.querySelector('[data-bold-line]').textContent,'需求重组（按领域）')
+  renderMarkdown('正文\n\n    第一行\n      第二行',host)
+  assert.equal(host.querySelector('[data-bold-line]'),null)
+  assert.equal(host.querySelector('pre code').textContent,'第一行\n  第二行\n')
+})
+
+test('侧栏直接渲染 Markdown 时，段落和列表之间的 HTML 换行不占行高', t => {
+  const style = document.createElement('style')
+  style.textContent = readFileSync(new URL('./board.css',import.meta.url),'utf8')
+  const drawer = document.createElement('aside')
+  drawer.id = 'drawer'
+  drawer.innerHTML = '<details open><div id="description"></div><div id="criteria"></div></details><div id="context"></div><div id="note"></div>'
+  document.head.append(style)
+  document.body.append(drawer)
+  t.after(()=>{drawer.remove();style.remove()})
+  for (const host of drawer.querySelectorAll('div')) {
+    renderMarkdown('开头\n\n**核对结果**\n\n- 甲\n- 乙\n\n    代码',host)
+    const computed = window.getComputedStyle(host)
+    assert.equal(computed.whiteSpace,'normal',host.id)
+    assert.equal(window.getComputedStyle(host.querySelector('li+li')).marginTop,'3px')
+  }
+})
+
+const {detailDocuments} = await import('./documents.js')
+
+test('原生 Markdown 优先，更新进展时卸载旧实例，迟到的错误不覆盖新内容',async()=>{
+  const host = renderMarkdown('旧的预览')
+  const callbacks = []
+  const released = []
+  const docs = detailDocuments((node,text,fail)=>{
+    callbacks.push(fail)
+    node.textContent = text
+    return ()=>released.push(text)
+  })
+  docs.show(host,'第一段')
+  assert.ok(host.querySelector('.chat-document'))
+  assert.equal(host.classList.contains('markdown'),false)
+  docs.show(host,'第二段')
+  callbacks[0]()
+  await Promise.resolve()
+  assert.equal(host.textContent,'第二段')
+  assert.deepEqual(released,['第一段'])
+  docs.clear()
+  callbacks[1]()
+  await Promise.resolve()
+  assert.deepEqual(released,['第一段','第二段'])
+  assert.equal(host.classList.contains('markdown'),false)
+})
+
+test('原生模块缺失、抛错或异步失败时，用 Markdown-it 渲染同一份原文',async()=>{
+  for (const render of [undefined,()=>{throw Error('render failed')},(_node,_text,fail)=>{
+    fail()
+    return ()=>{}
+  }]) {
+    const docs = detailDocuments(render)
+    const host = document.createElement('div')
+    docs.show(host,sample)
+    await Promise.resolve()
+    assert.equal(host.querySelectorAll('table').length,1)
+    assert.equal(host.querySelectorAll('li').length,3)
+    assert.equal(host.querySelector('.chat-document'),null)
+    docs.show(host,'')
+    assert.equal(host.childNodes.length,0)
+    docs.clear()
+  }
+})
+
+test('原生模块不可用时保留公式、Mermaid 与 HTML 源码，不执行代码块',()=>{
+  const host = document.createElement('div')
+  const docs = detailDocuments()
+  const formula = '$$\\frac{a}{b}$$'
+  const flow = 'flowchart LR\n  A --> B'
+  const html = '<html><body><script>alert(1)</script></body></html>'
+  docs.show(host,[formula,'','```mermaid',flow,'```','','```html',html,'```'].join('\n'))
+  assert.equal(host.querySelector('p').textContent,formula)
+  assert.equal(host.querySelector('.language-mermaid').textContent,flow+'\n')
+  assert.equal(host.querySelector('.language-html').textContent,html+'\n')
+  assert.equal(host.querySelector('iframe,script'),null)
+  docs.clear()
 })

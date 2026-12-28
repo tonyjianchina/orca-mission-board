@@ -230,8 +230,9 @@ kbd {font-family:inherit;font-size:11px;font-weight:500;color:var(--sub);backgro
   margin:15px -8px;padding:14px}
 #askAuthor {justify-content:space-between;margin-bottom:5px}
 #askAuthor time {font-size:11.5px;color:var(--sub)}
-#context,#description,#criteria,.question,.caption {white-space:pre-wrap;user-select:text}
-#context:not(:empty),.caption {margin:12px 0;color:var(--copy);line-height:1.55}
+.question,.caption {white-space:pre-wrap;user-select:text}
+#context:not(:empty),.caption {margin:12px 0}
+#context:not(.markdown),.caption {color:var(--copy);line-height:1.55}
 .ask #context:not(:empty) {margin:0}
 #media .caption {margin:6px 0 9px}
 .ask #media:not(:empty) {margin:8px 0 0}
@@ -249,7 +250,7 @@ kbd {font-family:inherit;font-size:11px;font-weight:500;color:var(--sub);backgro
 #context summary {font-weight:550}
 #progress {margin:16px 0}
 #noteLabel {font-size:12.5px;font-weight:600;margin:0 0 6px}
-#note {color:var(--copy);border-left:2px solid var(--tone);padding-left:10px;line-height:1.7;user-select:text;white-space:pre-wrap}
+#note {border-left:2px solid var(--tone);padding-left:10px}
 .needs #note {color:color-mix(in srgb,var(--tone) 55%,var(--fg))}
 .decision {margin-top:16px}
 .question {font-size:13.5px;font-weight:650;line-height:1.55;margin:0 0 4px}
@@ -307,8 +308,8 @@ textarea {display:block;width:100%;margin:7px 0;padding:8px 10px;resize:vertical
 #drawer>.sheet>details>summary:hover .chev {background:var(--selection);color:var(--blue)}
 #drawer>.sheet>details>summary:focus-visible {outline:2px solid var(--blue);outline-offset:-2px;border-radius:12px}
 #drawer>.sheet>details>div {border-top:1px solid var(--hair);padding:12px 14px 14px;
-  background:var(--canvas);color:var(--copy);line-height:1.72}
-#drawer>.sheet>details>div .markdown :not(pre)>code {background:var(--bg)}
+  background:var(--canvas)}
+#drawer>.sheet>details>div.markdown :not(pre)>code {background:var(--bg)}
 #drawer>.sheet>details>div .markdown-table th {background:var(--bg)}
 /* Restore Markdown markers: the native card stylesheet ships without list styles. */
 #drawer .markdown :is(ul,ol) {list-style-type:revert;list-style-position:revert}
@@ -613,28 +614,105 @@ body:has(#sidebarGrip.dragging) {user-select:none;cursor:col-resize}
   background:var(--canvas);padding:0 23px 14px}
 #nativeCard:not(:empty)~#compose.other:before {left:32px}
 
-/* Markdown rendered into the sidebar (task background, criteria, progress). */
-#description:has(>.markdown),#criteria:has(>.markdown),#note:has(>.markdown) {white-space:normal}
-.markdown {white-space:normal;user-select:text;line-height:1.72;color:var(--copy)}
-.markdown>:first-child {margin-top:0}
-.markdown>:last-child {margin-bottom:0}
-.markdown :is(p,ul,ol,blockquote,pre,table) {margin:7px 0}
-.markdown :is(p,ul,ol,blockquote,pre):last-child {margin-bottom:0}
-.markdown :is(ul,ol) {padding-inline-start:20px}
+/* Orca 1.4.324 chat prose. The host itself is .markdown. Preserve whitespace
+   only inside code blocks so HTML formatting newlines never add blank lines. */
+.markdown {
+  white-space:normal;user-select:text;overflow-wrap:anywhere;
+  font-family:var(--chat-font-family,-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif);
+  font-size:var(--chat-font-size,13px);line-height:var(--chat-prose-line-height,20px);
+  color:var(--chat-foreground,color-mix(in srgb,var(--fg) 88%,var(--canvas)))
+}
+.markdown :is(p,ul,ol) {margin:10px 0}
+.markdown :is(ul,ol) {padding-inline-start:20px;list-style-type:disc}
+.markdown ol {list-style-type:decimal}
 .markdown li+li {margin-top:3px}
-.markdown :is(h1,h2,h3,h4,h5,h6) {margin:14px 0 6px;font-size:13px;font-weight:650;color:var(--fg);line-height:1.45}
-.markdown :is(h1,h2) {font-size:14px}
-.markdown strong {font-weight:650;color:var(--fg)}
-.markdown blockquote {border-left:2px solid var(--line);padding-left:10px;color:var(--sub)}
-.markdown hr {border:0;border-top:1px solid var(--hair);margin:12px 0}
-.markdown :not(pre)>code {background:var(--canvas);border:1px solid var(--hair);border-radius:4px;
-  padding:1px 5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--fg)}
-.markdown pre {overflow:auto;padding:9px 10px;background:var(--canvas);border:1px solid var(--hair);
-  border-radius:7px;line-height:1.55}
-.markdown pre code {background:none;border:0;padding:0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px}
-.markdown-table {max-width:100%;overflow-x:auto;margin:8px 0}
-.markdown-table table {border-collapse:collapse;width:max-content;min-width:100%;font-size:12.5px}
-.markdown-table :is(th,td) {border:1px solid var(--line);padding:5px 9px;text-align:start;vertical-align:top}
-.markdown-table th {background:var(--canvas);font-weight:650;color:var(--fg);white-space:nowrap}
-.markdown-table td {white-space:normal}
-.markdown-table :is(th,td) code {font-size:11px}
+.markdown :is(h1,h2,h3,h4,h5,h6) {margin:20px 0 10px;font-size:inherit;font-weight:600;color:var(--fg)}
+.markdown :is(h1,h2,h3) {line-height:1.25}
+.markdown h1 {font-size:1.28571em}
+.markdown h2 {font-size:1.14286em}
+.markdown h3 {font-size:1.07143em}
+.markdown strong {font-weight:700;color:var(--fg)}
+.markdown :is(h1,h2,h3,h4,h5,h6) strong {font-weight:600}
+.markdown a :is(code,strong) {color:inherit}
+.markdown blockquote {margin:12px 0;border-inline-start:2px solid var(--line);padding-inline-start:12px;color:var(--sub)}
+.markdown hr {border:0;border-top:1px solid var(--hair);margin:16px 0}
+.markdown :is(pre,code) {font-family:var(--chat-code-font-family,ui-monospace,SFMono-Regular,Menlo,monospace)}
+.markdown :not(pre)>code {
+  background:var(--chat-inline-code-fill,color-mix(in srgb,var(--fg) 6%,transparent));
+  box-shadow:inset 0 0 0 1px var(--chat-inline-code-border,color-mix(in srgb,var(--fg) 9%,transparent));
+  border-radius:4px;padding:1px 4px;box-decoration-break:clone;
+  color:var(--chat-inline-code-foreground,inherit);font-size:var(--chat-inline-code-size,.9em);line-height:1
+}
+.markdown pre {margin:12px 0;overflow:auto;white-space:pre;padding:12px;
+  background:var(--chat-code-surface,var(--bg));border:1px solid var(--hair);border-radius:8px;
+  font-size:var(--chat-code-font-size,12px);line-height:1.33333}
+.markdown-table {max-width:100%;overflow-x:auto;margin:12px 0;border-radius:6px}
+.markdown-table table {border-collapse:collapse;width:max-content;min-width:100%;font-size:.928571em}
+.markdown-table :is(th,td) {min-width:72px;border:1px solid var(--line);padding:6px 8px;text-align:start;vertical-align:top}
+.markdown-table th {background:var(--bg);font-weight:600}
+.markdown>[data-bold-line]:where(:not(:first-child,:last-child)) {margin-top:20px}
+.markdown>:is(h1,h2,h3,h4,h5,h6,[data-bold-line])+:is(h1,h2,h3,h4,h5,h6,[data-bold-line],div,pre,blockquote,hr) {margin-top:10px}
+.markdown :is(p,ul,ol,blockquote,pre,hr,div,h1,h2,h3,h4,h5,h6):first-child {margin-top:0}
+.markdown :is(p,ul,ol,blockquote,pre,hr,div,h1,h2,h3,h4,h5,h6):last-child {margin-bottom:0}
+
+/* Supply the host variables and reset used by Orca's scoped chat utilities.
+   These styles do not apply to Bot controls or the Markdown-it fallback. */
+.chat-document {
+  --spacing:4px;--radius:8px;--radius-md:6px;--leading-tight:1.25;
+  --text-sm:var(--chat-font-size,13px);--text-sm--line-height:var(--chat-prose-line-height,20px);
+  --font-weight-semibold:600;--tw-border-style:solid;--tw-space-y-reverse:0;
+  --foreground:var(--fg);--border:var(--line);--muted:var(--bg);--muted-foreground:var(--sub);
+  --chat-foreground:color-mix(in srgb,var(--fg) 88%,var(--canvas));
+  --chat-foreground-strong:var(--fg);--chat-link:var(--link);--primary:var(--link);
+  --chat-code-border:var(--hair);--chat-code-surface:var(--bg);--chat-code-foreground:var(--fg);
+  --chat-inline-code-fill:color-mix(in srgb,var(--fg) 6%,transparent);
+  --chat-inline-code-border:color-mix(in srgb,var(--fg) 9%,transparent);
+  --font-mono:var(--chat-code-font-family,ui-monospace,SFMono-Regular,Menlo,monospace);
+  font:var(--text-sm)/var(--text-sm--line-height) var(--chat-font-family,-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif);
+  color:var(--chat-foreground);white-space:normal;overflow-wrap:anywhere;user-select:text;min-width:0
+}
+:where(.chat-document) :where(*) {margin:0;padding:0;border:0 solid var(--line)}
+:where(.chat-document) :where(h1,h2,h3,h4,h5,h6) {font:inherit}
+.chat-document :is(code,pre) {font-family:var(--font-mono)}
+.chat-document pre {white-space:pre;font-size:var(--chat-code-font-size,12px);line-height:1.33333;overflow:auto}
+.chat-document table {border-collapse:collapse}
+.chat-document :is(th,td) {vertical-align:top}
+
+/* Native chat's isolated frame has no desktop theme sheet. */
+.chat-document {
+  --background:var(--canvas);--secondary:var(--bg);--accent:var(--hover);
+  --chart-2:var(--blue);--destructive:#df5252;--chat-canvas:var(--canvas);
+  --text-xs:12px;--text-xs--line-height:16px;--text-chat-code:12px;--text-chat-code--line-height:16px;
+  --radius-lg:8px;--chat-foreground-faint:var(--sub);--color-chat-code-border:var(--line);
+  --color-chat-code-surface:var(--bg);--color-chat-code-foreground:var(--fg);
+}
+.chat-document [data-math-display],.chat-document .katex-display {display:block;max-width:100%;overflow-x:auto;overflow-y:hidden}
+.chat-document .katex {white-space:normal;overflow-wrap:normal}
+.chat-document [data-native-chat-code-block] {background:var(--bg);border:1px solid var(--line);border-radius:8px;position:relative}
+.chat-document pre[data-native-chat-code-content] {white-space:pre;margin:0;overflow:auto}
+.chat-document pre[data-native-chat-code-content].whitespace-pre-wrap {white-space:pre-wrap;overflow-wrap:anywhere}
+.chat-document [data-code-language] {color:var(--sub);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.chat-document :is([data-native-chat-code-block],.cursor-zoom-in) button {
+  display:inline-flex;align-items:center;justify-content:center;color:var(--sub);background:var(--bg);
+  border:0;border-radius:5px;min-width:24px;height:24px;padding:0 4px;font-size:12px;
+}
+.chat-document :is([data-native-chat-code-block],.cursor-zoom-in) button:is(:hover,[aria-pressed=true]) {
+  color:var(--fg);background:var(--hover)
+}
+.chat-document .code-tabs {display:flex;gap:2px}
+.chat-document .code-tabs button {padding-inline:7px}
+.chat-document iframe {display:block;width:100%;height:200px;background:white}
+.chat-document .mermaid-block {text-align:center;max-width:100%;overflow:auto}
+.chat-document .mermaid-block>svg {display:block;margin:auto}
+.chat-document .mermaid-error {text-align:start}
+.chat-document .mermaid-error+pre {text-align:start;padding:10px}
+.chat-document .cursor-zoom-in {position:relative;cursor:zoom-in;padding-right:20px}
+.chat-document .cursor-zoom-in button {position:absolute;top:-6px;right:-6px}
+.diagram-viewer {width:min(94vw,1200px);max-height:92vh;overflow:hidden;border:1px solid var(--line);
+  padding:12px;border-radius:12px;color:var(--fg);background:var(--canvas)}
+.diagram-viewer::backdrop {background:#0006}
+.diagram-viewer>div:first-child {display:flex;gap:5px;justify-content:end;margin-bottom:10px}
+.diagram-viewer button {min-width:30px;padding:5px 9px;border:1px solid var(--line);background:var(--bg)}
+.diagram-viewer button:hover {background:var(--hover)}
+.diagram-viewer .diagram-scroll {max-height:calc(92vh - 76px);overflow:auto;overscroll-behavior:contain}
+.diagram-viewer .diagram-scroll svg {display:block;max-width:none;height:auto;margin:auto}

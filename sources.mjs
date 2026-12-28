@@ -145,8 +145,11 @@ export async function agentMessage(host, session, run = cli) {
 export function expandDetail(detail, full) {
   if (!detail || !full) return detail || ''
   const preview = detail.split('\n\n').at(-1)
-  if (preview.length<40 || !full.replace(/\s+/g,' ').startsWith(preview.slice(0,40))) return detail
-  return detail.split(preview).join(full)
+  const flat = full.replace(/\s+/g,' ').trim()
+  // Short replies can contain lists too. Require an exact match before restoring breaks.
+  if (preview.length<40) return detail===flat ? full : detail
+  if (!flat.startsWith(preview.slice(0,40))) return detail
+  return detail.slice(0,-preview.length)+full
 }
 
 export function collector(orca, run = cli) {
@@ -173,8 +176,21 @@ export function collector(orca, run = cli) {
       read('workspace', '本机工作区', async () =>
         required(await orca.host.call('workspace.list', {includeStatus:true}), 'workspaces'))
     ])
-    const hosts = machines.filter(m => ['local','environment'].includes(m.kind))
-      .map(m => ({id:m.id, name:m.id === 'local' ? localHost : m.name}))
+    const hosts = await Promise.all(machines.filter(m => ['local','environment'].includes(m.kind))
+      .map(async m => {
+        const fallback = m.id === 'local' ? localHost : m.name
+        if (m.id === 'local') {
+          const name = typeof m.machineName === 'string' ? m.machineName.trim() : ''
+          return {id:m.id, name:name || fallback}
+        }
+        try {
+          const status = await run(m.id, ['host','name'])
+          const name = typeof status?.machineName === 'string' ? status.machineName.trim() : ''
+          return {id:m.id, name:name || fallback}
+        } catch {
+          return {id:m.id, name:fallback}
+        }
+      }))
     if (!hosts.some(h => h.id === 'local')) hosts.unshift({id:'local', name:localHost})
 
     const data = await Promise.all(hosts.map(async host => {
@@ -207,10 +223,14 @@ export function collector(orca, run = cli) {
         chatSubjects(query,bots,agents,items,workers),
         scheduleTimes(query,items)
       ])
-      const sdk = spaces.filter(s => !isBoardWorkspace(s) &&
-        ((s.hostId || 'local') === id || s.hostId === 'runtime:' + id))
-      return {host, bots, items, chats, times, agents, trees:trees.filter(t=>!isBoardWorkspace(t)),
-        projects, workers, spaces:sdk}
+      const hostSpaces = spaces.filter(s => (s.hostId || 'local') === id || s.hostId === 'runtime:' + id)
+      const hiddenSpaces = hostSpaces.filter(isBoardWorkspace).map(s=>({...s, hidden:true}))
+      // The board's own workspace stays out of the visible directory but is
+      // passed along as a hidden jump target for tasks that run inside it.
+      const hiddenTrees = trees.filter(isBoardWorkspace).map(t=>({...t, hidden:true}))
+      return {host, bots, items, chats, times, agents,
+        trees:trees.filter(t=>!isBoardWorkspace(t)), hiddenTrees,
+        projects, workers, spaces:hostSpaces.filter(s=>!isBoardWorkspace(s)), hiddenSpaces}
     }))
     for (const key of cache.keys()) if (!used.has(key)) cache.delete(key)
     return {data, problems}

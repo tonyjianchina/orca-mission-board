@@ -50,6 +50,12 @@ export function renderMarkdown(text,host=el('div','markdown')) {
   const template = document.createElement('template')
   template.innerHTML = html
   for (const anchor of template.content.querySelectorAll('a')) link(anchor)
+  // Orca treats a paragraph consisting solely of bold text as a section label.
+  for (const p of template.content.querySelectorAll('p')) {
+    const strong = p.firstElementChild
+    if (strong?.tagName==='STRONG' && p.childElementCount===1 &&
+        p.textContent.trim()===strong.textContent.trim()) p.dataset.boldLine = ''
+  }
   tables(template.content)
   host.append(template.content)
   return host

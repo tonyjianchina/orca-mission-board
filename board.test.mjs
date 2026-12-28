@@ -230,6 +230,77 @@ test('跳转仅使用工作进程解析的会话和工作区，独立主机路�
   assert.deepEqual(calls[1],['workspace.open',{workspaceId:'identity:one'}])
 })
 
+test('所有卡片都有跳转入口，隐藏看板工作区与无会话事项也解析出目标',()=>{
+  const boardPath = '/Users/me/Library/Application Support/orca/mission-board/任务看板'
+  const hidden = {id:'identity:board',name:'任务看板',path:boardPath,kind:'folder',
+    hostId:'local',hidden:true,status:{state:'working',lastActivityAt:now}}
+  const hiddenTree = {id:'repo-board::'+boardPath,path:boardPath,displayName:'任务看板',
+    identity:{key:'board-tree'},hidden:true,lastActivityAt:now}
+  const treeOnly = {id:'repo::/tree-only',path:'/tree-only',displayName:'tree-only',isArchived:false}
+  const folder = {id:'folder:owner-bot',name:'测试',path:'/bots/测试',kind:'folder'}
+  const noChat = {...item,uid:'no-chat',number:9,chat:null,owner:{name:'测试',botId:'a'},links:[]}
+  const terminal = {...data.agents[0],orcaSessionId:null,paneKey:'terminal-pane',kind:'terminal',
+    agent:'codex',state:'working',updatedAt:now,worktreeId:'repo::/tree-only',
+    workspace:'tree-only',repo:'tree',title:'终端任务'}
+  const boardAgent = {...data.agents[0],orcaSessionId:'board-session',
+    worktreeId:hiddenTree.id,workspace:'任务看板',repo:'任务看板',title:'看板工作区任务'}
+  const source = {...data,items:[noChat],agents:[boardAgent,terminal],
+    spaces:[hidden,folder],trees:[hiddenTree,treeOnly]}
+  const result = build({data:[source],problems:[]},now)
+  const byId = id=>result.rows.find(row=>row.id===id)
+  assert.deepEqual(byId('local/item/no-chat').jump,{kind:'workspace',id:'folder:owner-bot'})
+  assert.deepEqual(byId('local/agent/board-session').jump,{kind:'workspace',id:'identity:board'})
+  assert.equal(byId('local/space/identity:board'),undefined)
+  assert.deepEqual(byId('local/agent/terminal-pane').jump,{kind:'worktree',id:'repo::/tree-only'})
+  assert.ok(summary(result,{}).rows.every(row=>row.jump))
+})
+
+test('跨天保留的摘要按所属工作区补出跳转目标',()=>{
+  const old = {id:'local/agent/retained',host:'local',lane:'done',at:now,title:'旧任务',
+    source:'project',owner:'checkout',note:'',number:null}
+  const result = build({data:[data],problems:[]},now+day+1,{[old.id]:old})
+  const row = result.rows.find(r=>r.id===old.id)
+  assert.deepEqual(summary(result,{}).rows.find(r=>r.id===old.id).jump,true)
+  assert.deepEqual(row.jump,{kind:'workspace',id:'identity:one'})
+})
+
+test('隐藏的看板工作区保留为跳转目标，不生成静默工作区卡片',async()=>{
+  const boardPath = '/Users/me/Library/Application Support/orca/mission-board/任务看板'
+  const agent = {orcaSessionId:'board-session',kind:'chat',agent:'codex',state:'working',
+    updatedAt:now,worktreeId:'repo-board::'+boardPath,workspace:'任务看板',repo:'任务看板',title:'看板工作区任务'}
+  const run = async (host,args)=>{
+    if (args[0]==='host') return {hosts:[{kind:'local',id:'local'}]}
+    if (args[0]==='bot') return {bots:[]}
+    if (args[0]==='agent') return {agents:[agent]}
+    if (args[0]==='worktree') return {worktrees:[{id:agent.worktreeId,path:boardPath,
+      displayName:'任务看板',identity:{key:'board'},isArchived:false,lastActivityAt:now}]}
+    if (args[0]==='orchestration') return {workers:[]}
+    return {}
+  }
+  const orca = {host:{call:async()=>({workspaces:[{id:'identity:board',name:'任务看板',
+    path:boardPath,kind:'folder',hostId:'local'}]})}}
+  const feed = await collector(orca,run)()
+  assert.equal(feed.data[0].hiddenSpaces[0].hidden,true)
+  assert.equal(feed.data[0].hiddenTrees[0].hidden,true)
+  const snapshot = summary(build(feed,now),{})
+  assert.ok(snapshot.rows.find(r=>r.id==='local/agent/board-session').jump)
+  assert.equal(snapshot.rows.some(r=>r.id.startsWith('local/space/')),false)
+})
+
+test('本机工作树和 Bot 主页使用对应的跳转路由',async()=>{
+  const calls = []
+  const run = async (...args)=>calls.push(args)
+  const orca = {host:{call:async (...args)=>{calls.push(args);return {opened:true}}}}
+  await navigate(orca,{host:'local',jump:{kind:'worktree',id:'repo::/tree'}},null,run)
+  await navigate(orca,{host:'peer',jump:{kind:'worktree',id:'repo::/tree'}},null,run)
+  await navigate(orca,{host:'local',jump:{kind:'bot',bot:'a'}},null,run)
+  assert.deepEqual(calls,[
+    ['local',['worktree','activate','--worktree','id:repo::/tree']],
+    ['peer',['worktree','activate','--worktree','id:repo::/tree']],
+    ['local',['open','--new-window','--bot','a']]
+  ])
+})
+
 test('重复打开复用同一文件，只隐藏精确匹配的本机看板文件夹',async t=>{
   const root = await realpath(await mkdtemp(join(tmpdir(),'board-editor-')))
   t.after(()=>rm(root,{recursive:true,force:true}))
@@ -395,6 +466,54 @@ function fixture() {
   }
   return {state,sent,storage,run,reply:replyHandler(run,storage)}
 }
+
+test('最近完成的聊天可从原会话继续，每轮独立防重，终端和无会话记录只读',async()=>{
+  const agent = {...data.agents[1],state:'done'}
+  const agents = [agent,{...agent,kind:'terminal',orcaSessionId:'terminal'},
+    {...agent,orcaSessionId:null,paneKey:'without-session'}]
+  const result = build({data:[{...data,items:[],agents}],problems:[]},now)
+  const row = result.rows.find(r=>r.session==='thread')
+  assert.deepEqual(summary(result,{}).rows.filter(r=>r.canReply).map(r=>r.id),[row.id])
+  const sent = []
+  let updatedAt = now+1
+  const reply = replyHandler(async (host,args)=>{
+    if (args[1]==='show') return {kind:'chat',orcaSessionId:'thread',places:[{kind:'chat',updatedAt}]}
+    sent.push([host,...args])
+    return accepted
+  })
+  const input = {at:now,revision:null,version:null,confirm:true,text:'  继续检查  '}
+  await assert.rejects(reply(row,input),/会话状态已变化/)
+  updatedAt = now
+  await reply(row,input)
+  await assert.rejects(reply(row,input),/已有提交/)
+  assert.deepEqual(sent,[['local','agent','send','orca_session_id:thread','继续检查']])
+  assert.deepEqual(await reply.receipts({...row,at:now+1}),{})
+})
+
+test('已完成事项按完成轮次续接，保留事项号，不复用旧问题或答复',async()=>{
+  const {state,reply,sent} = fixture()
+  const pending = example()
+  await reply(pending.row,{...pending.input,choice:undefined,text:'先检查预览'})
+  const item = {...original,status:'done',closedAt:now-5}
+  const completed = at=>build({data:[{...remote,items:[item],
+    agents:[{...data.agents[1],state:'done',updatedAt:at}]}],problems:[]},now).rows.find(r=>r.uid===item.uid)
+  const row = completed(now)
+  assert.equal(row.canReply,true)
+  assert.deepEqual(row.choices,[])
+  assert.deepEqual(await reply.receipts(row),{})
+  const input = {at:row.at,revision:row.question.revision,version:row.version,confirm:true,text:'再检查移动端'}
+  for (const change of [{status:'in_progress'},{status:'canceled'},{closedAt:now-3},{version:8}]) {
+    state.item = {...item,...change}
+    await assert.rejects(reply(row,input),/事项或问题已变化/)
+  }
+  state.item = item
+  await assert.rejects(reply(row,{...input,text:undefined,choice:pending.input.choice}),/问题或选项已变化/)
+  await reply(row,input)
+  await assert.rejects(reply(row,input),/已有提交/)
+  assert.equal(sent.length,2)
+  assert.deepEqual(sent[1],['agent','send','orca_session_id:thread','关于事项 #5：再检查移动端'])
+  assert.deepEqual(await reply.receipts(completed(now+1)),{})
+})
 
 test('单击按原问题作答，多题独立防重，多选按原顺序一次发出，持久记录不存回答正文',async()=>{
   const {row,input} = example()
@@ -584,4 +703,16 @@ test('不确定回执、错误会话和存储失败不会重复提交',async()=>
   storage.set = ()=>{throw new Error('storage')}
   await assert.rejects(reply(row,input),/storage/)
   assert.equal(sent.length,0)
+})
+
+test('会话的工作区和 Agent 保留在元信息里，正文从助手回复开始', () => {
+  const message = '执行完毕\n\n**需求重组**\n\n- 需求'
+  const agent = {...data.agents[0],agent:'claude',lastAssistantMessage:message,state:'done'}
+  const result = build({data:[{...data,agents:[agent],items:[]}],problems:[]},now)
+  const row = result.rows.find(r=>r.lane==='done')
+  assert.equal(row.detail,message)
+  const card = summary(result,{}).rows.find(r=>r.id===row.id)
+  assert.equal(card.workspace,agent.workspace)
+  assert.equal(card.agent,'claude')
+  assert.ok(!('detail' in card))
 })

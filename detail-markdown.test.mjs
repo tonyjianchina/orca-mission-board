@@ -48,3 +48,9 @@ test('agentMessage 读取失败或无有效会话时返回空串',async()=>{
   assert.equal(called,false)
   assert.equal(await agentMessage('local','e2203cc0-326c-4d61-a023-13eb6c58a8c3',async()=>({entries:[{role:'user',text:'只有用户'}]})),'')
 })
+
+test('短回复只在文字完全匹配时恢复分段和列表', () => {
+  const message = '核验通过\n\n- 需求\n- 线索'
+  assert.equal(expandDetail('核验通过 - 需求 - 线索',message),message)
+  assert.equal(expandDetail('核验通过',message),'核验通过')
+})

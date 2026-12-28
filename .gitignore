@@ -1,2 +1,3 @@
 node_modules/
 .orca/
+panel/native-chat.generated.js*

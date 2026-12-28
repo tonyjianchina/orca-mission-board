@@ -4,7 +4,7 @@ export const React = h()
 export const Runtime = React.createContext({runtimeContext:{target:{kind:'local'}}})
 export const empty = ()=>null
 export const no = ()=>false
-export const skipTypeset = async()=>undefined
+export const loadChunk = load=>load()
 export const extensions = ()=>({remarkPlugins:[],sanitizeAttributes:{span:[]},components:{}})
 export const staged = ()=>new Set()
 export const Children = ({children})=>children
@@ -15,14 +15,21 @@ export const Star = props=><span {...props}>★</span>
 export const Avatar = ({name})=><span className="bot-avatar" aria-hidden="true">{name.match(/[\p{L}\p{N}\p{Extended_Pictographic}]/u)?.[0] || 'B'}</span>
 export const Text = ({text})=>text
 export const Files = ({paths})=>paths.map(path=><span key={path}>{path.split('/').pop()}</span>)
-export const Code = ({content})=><pre>{content}</pre>
-export const Quote = ({title,children})=><blockquote>{title}{children}</blockquote>
+export {useToggle,CopyCode,HtmlTabs,PlainCode,languageLabel,diagramViewer} from './tools.jsx'
+export const Quote = ({title,children,className,dir})=><blockquote className={className} dir={dir}>{title}{children}</blockquote>
 export const nodeText = node=>node.value ?? node.children?.map(nodeText).join('') ?? ''
 export const Carousel = ({images,renderImage})=>images.map((image,i)=><React.Fragment key={i}>{renderImage(image)}</React.Fragment>)
 export const time = at=>new Date(at).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})
 export const Time = ({timestamp,className})=><time className={className} title={new Date(timestamp).toLocaleString('zh-CN')}>{time(timestamp)}</time>
 
 const labels = {
+  'components.native-chat.wrapLines':'自动换行',
+  'components.native-chat.disableLineWrap':'取消自动换行',
+  'components.native-chat.copyCode':'复制代码',
+  'components.native-chat.htmlPreview':'HTML 预览',
+  'auto.components.editor.MermaidBlock.expand':'放大图表',
+  'auto.components.editor.MermaidBlock.dcc132e691':'图表渲染失败',
+  'auto.components.editor.MermaidBlock.invalidSyntax':'Mermaid 语法有误',
   'bots.items.ask.suggested':'推荐',
   'bots.items.status.needsYou':'待你确认',
   'bots.items.comment.showLess':'收起图片',

@@ -1,11 +1,12 @@
 // Local-only build for Orca 1.4.324. Keep the renderer code out of the repository.
 import {createHash} from 'node:crypto'
-import {cpSync,mkdirSync,readFileSync,writeFileSync,renameSync} from 'node:fs'
+import {cpSync,mkdirSync,readFileSync,writeFileSync,renameSync,rmSync} from 'node:fs'
 import {createRequire} from 'node:module'
 import {basename,join,resolve} from 'node:path'
 
+const markdownOnly = process.argv.includes('--markdown-only')
 const root = resolve(import.meta.dirname,'..')
-const load = createRequire(join(root,'.orca/native-detail/package.json'))
+const load = createRequire(resolve(process.env.ORCA_BOARD_BUILD_DEPS || join(root,'.orca/native-detail'),'package.json'))
 const {parse} = load('acorn')
 const {analyze} = load('eslint-scope')
 const {build} = load('esbuild')
@@ -16,7 +17,13 @@ const viewer = 'NativeChatMediaViewer-m8bu-Twh.js'
 const markdown = 'CommentMarkdown-DFiW04di.js'
 const shared = 'I18nProvider-BPrCT72Y.js'
 const client = 'client-BM5Wn_0H.js'
+const diagrams = 'use-mermaid-diagram-expand-DXeuvGSm.js'
+const pele = 'lazy-CKZIQZUV.js'
 const hashes = {
+  [diagrams]:'c7fdd78ac620642cb2f7f9836235b686cf98db0f4ce1018ff90b31fc709a4a71',
+  [pele]:'08a9555b91625f9ff5435aa8ca881e8ac8054f72237633af2a88e736afc514de',
+  'chat-markdown-math-typeset-jHGJLUnd.js':'6dd08d1db7d0fa810eb8f4515d641a8e037887d3268b7cc2223fecffdad1daad',
+  'katex-DlYvtVXh.js':'78ef36650f496c253cad2717d165a3f0e213e4ff297f06c3b156b9f7558f2b49',
   [card]:'6f62bf4e721b5511528d5b8abd1b3bc8a9c8b42ce834d803584c63e1b96ffd9f',
   [content]:'53f478b8079bb1a9db2af0b08260f5efb4f517ad7ca538b9ea498e367b48ab4b',
   [viewer]:'519c9f136dfd896642d65b9a38eac809b3f453f3cc7b18c5bb8ab9193bd3c452',
@@ -95,38 +102,54 @@ const modules = {
     i:'panel.empty',l:'panel.empty',c:'panel.empty',S:'"button"',dn:'panel.Children',
     st:'panel.empty',an:'String'
   }),
-  [content]: source=>select(source,{p:'n8',E:'d_'},{
+  [content]: source=>select(source,{p:'n8',u:'l8',...(markdownOnly?{}:{E:'d_'})},{
     // Desktop previews and file resolution require a workspace runtime.
     rs:'panel.empty',ou:'panel.empty',sv:'panel.empty',_a:'panel.Runtime',
     s3:'panel.Children',uy:'panel.InlineImage',ub:'panel.InlineImage',
-    sb:'undefined',rn:'panel.empty',e4:'panel.Quote',d4:'panel.extensions',ib:'panel.extensions',
+    sb:'undefined',rn:'panel.Quote',e4:'oa().blockquote',d4:'panel.extensions',ib:'panel.extensions',
     z:'String',pe:'String',ce:'panel.useTranslation',
     ha:'panel.Runtime',he:'panel.staged',ii:'String',dh:'panel.no',
-    dg:'panel.Tile',gg:'panel.Viewer'
+    dg:'panel.Tile',gg:'panel.Viewer',
+    // Native code block, with local state and no worktree or editor services.
+    pl:'panel.useToggle',_o:'panel.CopyCode',s8:'panel.HtmlTabs',ab:'panel.no',
+    gl:'panel.PlainCode',u8:'()=>true',a8:'panel.languageLabel'
   }),
   [viewer]: source=>select(source,{x:'fi'}),
   [shared]: source=>select(source,Object.fromEntries(
-    'R Oat hlt Qit Kit Uit tSt mxt XK Vst oH sH Ust ekt clt nEt slt Bst Cmt Gst Hst Nst Qft Rst Wst aAt dEt gEt mEt qst rEt CAt'.split(' ').map(key=>[key,null])
+    'Klt LQ So kPt zQ RHt qtt R Oat hlt Qit Kit Uit tSt mxt XK Vst oH sH Ust ekt clt nEt slt Bst Cmt Gst Hst Nst Qft Rst Wst aAt dEt gEt mEt qst rEt CAt'.split(' ').map(key=>[key,null])
   )),
   'useLocalImageSrc-BB_sz0hD.js': source=>source.replace(/import\{[^}]+\}from"\.\/I18nProvider-[^"]+";/,
     'import {Oat as s,tSt as l} from "./'+shared+'";import {empty as a,empty as o,empty as c} from "board-bridge";'),
+  // Vite's dependency preloader and the desktop modal store aren't present
+  // inside the plugin. esbuild resolves the lazy imports into this local file.
+  [pele]: source=>source.replace(/import\{[^}]+\}from"\.\/I18nProvider-[^"]+";/,
+    'import {empty as t,loadChunk as n} from "board-bridge";'),
+  [diagrams]: source=>source
+    .replace(/import\{[^}]+\}from"\.\/I18nProvider-[^"]+";/,
+      'import {Klt as a,LQ as o,So as s,kPt as c,zQ as f} from "./'+shared+'";'+
+      'import {empty as i,translate as l,useTranslation as u,loadChunk as d} from "board-bridge";')
+    .replace(/import\{ot as p\}from"\.\/use-reduce-visual-effects-[^"]+";/,
+      'import {diagramViewer as p} from "board-bridge";')
+    // Diagram geometry belongs to this panel only.
+    .replace(/function L\(\).*?function z\(e,t\)/s,
+      'function L(){return P??=new Map}function R(){}function z(e,t)'),
   [markdown]: source=>source.replace(/import\{[^}]+\}from"\.\/(I18nProvider|use-mermaid-diagram-expand|MarkdownImageCarousel|markdown-github-callout|PanZoomImageDialog)-[^"]+";/g,
     (_,name)=>({
-      I18nProvider:'import {R as h,Ust as g,Vst as _,ekt as v} from "./'+shared+'";import {empty as m,translate as y,useTranslation as x,skipTypeset as S} from "board-bridge";',
-      'use-mermaid-diagram-expand':'import {Code as M,empty as N} from "board-bridge";',
+      I18nProvider:'import {R as h,Ust as g,Vst as _,ekt as v} from "./'+shared+'";import {empty as m,empty as b,translate as y,useTranslation as x,loadChunk as S} from "board-bridge";',
+      'use-mermaid-diagram-expand':'import {n as M,t as N} from "./'+diagrams+'";',
       MarkdownImageCarousel:'import {Carousel as ie} from "board-bridge";',
       'markdown-github-callout':'import {nodeText as ae,Quote as oe} from "board-bridge";',
       PanZoomImageDialog:'import {empty as se} from "board-bridge";'
     })[name])
 }
 const bundle = await build({
-  entryPoints:[join(import.meta.dirname,'detail.jsx')],bundle:true,format:'esm',
+  entryPoints:[join(import.meta.dirname,markdownOnly?'document.jsx':'detail.jsx')],bundle:true,format:'esm',
   write:false,minify:true,legalComments:'inline',
   plugins:[{name:'orca-local',setup(api){
     api.onResolve({filter:/^board-bridge$/},()=>({path:join(import.meta.dirname,'bridge.jsx')}))
+    api.onResolve({filter:/^orca-chat$/},()=>({path:join(assets,content)}))
     api.onResolve({filter:/^orca-(card|client)$/},({path})=>({path:join(assets,path==='orca-card'?card:client)}))
-    api.onResolve({filter:/^\.\//},({path,kind})=>{
-      if (kind==='dynamic-import' && path.startsWith('./chat-markdown-math-typeset-')) return {path,namespace:'unavailable'}
+    api.onResolve({filter:/^\.\//},({path})=>{
       if (/^\.\/(local-image-src-cache|runtime-file-read-client)-/.test(path)) return {path,namespace:'unavailable'}
     })
     api.onLoad({filter:/.*/,namespace:'unavailable'},()=>({contents:'module.exports={}'}))
@@ -147,13 +170,35 @@ const js = bundle.outputFiles[0].text
 const css = load('postcss').parse(readFileSync(join(assets,'I18nProvider-C_Qel-IU.css'),'utf8'))
 const utilities = css.nodes.find(node=>node.name==='layer' && node.params==='utilities')
 const rules = utilities.nodes.filter(rule=>rule.selectors?.some(selector=>{
-  const token = selector.match(/^\.((?:\\.|[\w-])+)/)?.[1].replace(/\\(.)/g,'$1')
+  // Tailwind emits :where(...) selectors for list spacing and bold-line margins.
+  const token = selector.match(/^(?::where\()?\.((?:\\.|[\w-])+)/)?.[1].replace(/\\(.)/g,'$1')
   return token && js.includes(token)
 }))
-const styles = '@scope (.bot-native){'+rules.join('\n')+'\n'+
+// A missing minified import can otherwise go unnoticed until a particular
+// Markdown node (e.g. an inline image) first appears at runtime.
+const globals = analyze(parse(js,{ecmaVersion:'latest',sourceType:'module',ranges:true}),
+  {ecmaVersion:2024,sourceType:'module'}).globalScope.through
+for (const {identifier} of globals) {
+  if (/^[A-Za-z_$]{1,2}$/.test(identifier.name)) throw Error('原生组件缺少依赖 '+identifier.name)
+}
+// Embed KaTeX's WOFF2 assets so formulas work offline in an isolated frame.
+const math = readFileSync(join(assets,'katex-DFBh95Kb.css'),'utf8')
+  .replace(/url\(\.\/(KaTeX_[\w-]+\.woff2)\)/g,(_,font)=>
+    'url(data:font/woff2;base64,'+readFileSync(join(assets,font)).toString('base64')+')')
+const styles = math+'\n@scope (.chat-document,.bot-native){'+rules.join('\n')+'\n'+
+  readFileSync(join(assets,'use-mermaid-diagram-expand-CLd4QaoP.css'),'utf8')+
   readFileSync(join(assets,'bot-item-status-name-DpFQoHZM.css'),'utf8')+'}'
 const output = js+'\nconst nativeSheet = new CSSStyleSheet()\nnativeSheet.replaceSync('+JSON.stringify(styles)+
   ')\ndocument.adoptedStyleSheets = [...document.adoptedStyleSheets,nativeSheet]\n'
+// Local folder installs can opt into just chat Markdown. No Bot card or
+// changes to the plugin identity, permissions or stored read state.
+if (markdownOnly) {
+  const target = join(root,'panel/native-chat.generated.js')
+  writeFileSync(target+'.tmp',output)
+  renameSync(target+'.tmp',target)
+  console.log('生成本机对话 Markdown',target,Buffer.byteLength(output),'bytes',rules.length,'条样式')
+  process.exit(0)
+}
 // Only the local installation contains the generated code. The source tree
 // ships a small fallback entry for Orca builds without this component set.
 const version = JSON.parse(readFileSync(join(root,'orca-plugin.json'),'utf8')).version
@@ -165,6 +210,8 @@ for (const file of ['panel','rail','actions.mjs','attachments.mjs','card-text.mj
   '任务看板.orcaboard','orca-plugin.json']) {
   cpSync(join(root,file),join(release,file),{recursive:true})
 }
+// The full package already embeds the document component.
+rmSync(join(release,'panel/native-chat.generated.js'),{force:true})
 const target = join(release,'panel/native-detail.js')
 writeFileSync(target+'.tmp',output)
 renameSync(target+'.tmp',target)

@@ -132,7 +132,7 @@ export default function activate(orca) {
     // which turns Markdown tables into one broken line. Replace that preview
     // with the full last message so the sidebar can render it.
     let detail = row.detail || ''
-    if (row.session && detail.split('\n\n').at(-1).length>=40) {
+    if (row.session && detail && (row.agent || detail.split('\n\n').at(-1).length>=40)) {
       detail = expandDetail(detail, await agentMessage(row.host,row.session))
     }
     return {lane:row.lane,detail:detail.slice(0,20000),criteria:row.criteria || '',
@@ -162,7 +162,7 @@ export default function activate(orca) {
         const key = String(input.choice?.index ?? 'manual')
         if (!input.answers && !receipts[key]) return
         const state = input.answers ? {receipts} : {key,status:receipts[key]}
-        orca.panels.post('reply-state',{id:task.id,revision:task.question?.revision || null,...state})
+        orca.panels.post('reply-state',{id:task.id,at:task.at,revision:task.question?.revision || null,...state})
       }).catch(()=>console.warn('答复状态同步失败'))
       // A collection begun before submission may still contain the old question.
       void Promise.resolve(refreshing).then(refresh)

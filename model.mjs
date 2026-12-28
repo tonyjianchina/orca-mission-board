@@ -34,37 +34,50 @@ export function questionDetails(item) {
     images:Array.isArray(q?.images) ? q.images : []}
 }
 
-function workspaceIndex({host,spaces,trees,projects,agents}, now) {
+function workspaceIndex({spaces,trees,hiddenSpaces=[],hiddenTrees=[],projects,agents}, now) {
   const byId = new Map()
   const byPath = new Map()
   const rows = []
-  function add(space) {
-    rows.push(space)
+  const indexed = []
+  // Hidden rows (the board's own folder workspace) are indexed as jump
+  // targets for their agents and tasks, but never shown as workspace cards.
+  function add(space, hidden=false) {
+    indexed.push(space)
+    if (!hidden) rows.push(space)
     byId.set(space.id,space)
     if (space.path) byPath.set(space.path,space)
   }
-  for (const space of spaces) add({...space, sdk:true})
+  const allSpaces = [...hiddenSpaces.map(space=>({...space,hidden:true})), ...spaces]
+  const allTrees = [...hiddenTrees.map(tree=>({...tree,hidden:true})), ...trees]
+  for (const space of allSpaces) add({...space, sdk:true}, space.hidden)
   const names = new Map(projects.map(p=>[p.id,p.displayName]))
-  for (const tree of trees) {
+  for (const tree of allTrees) {
     if (tree.isArchived) continue
     const match = byId.get(tree.id) || byId.get('identity:' + tree.identity?.key) || byPath.get(tree.path)
     if (match) {
+      if (tree.hidden) match.hidden = true
       byId.set(tree.id,match)
+      if (match.hidden) {
+        const index = rows.indexOf(match)
+        if (index >= 0) rows.splice(index,1)
+      }
       continue
     }
     add({id:tree.id, name:tree.displayName || tree.branch || tree.path.split('/').pop(),
-      project:names.get(tree.projectId), status:{lastActivityAt:tree.lastActivityAt}})
+      project:names.get(tree.projectId), status:{lastActivityAt:tree.lastActivityAt}}, tree.hidden)
   }
   for (const a of agents) {
     if (!a.worktreeId || byId.has(a.worktreeId)) continue
     if (a.state==='done' && !recent(a.updatedAt,now)) continue
     add({id:a.worktreeId,name:a.workspace,project:a.repo})
   }
-  for (const space of rows) {
-    if (space.sdk) space.jump = {kind:'workspace',id:space.id}
-    else if (space.id.includes('::') && host.id !== 'local') space.jump = {kind:'remote',id:space.id}
+  for (const space of indexed) {
+    // workspace.list rows open through the host API; folder-shaped agent
+    // fallbacks keep the same id shape. Other worktrees activate through CLI.
+    if (space.sdk || space.id.startsWith('folder:')) space.jump = {kind:'workspace',id:space.id}
+    else space.jump = {kind:'worktree',id:space.id}
   }
-  return {rows,byId}
+  return {rows,byId,indexed}
 }
 
 function nextStart(item,times,now) {
@@ -89,7 +102,7 @@ function nativeTurn(host, agent, session) {
 
 function hostRows(source, now, retained) {
   const {host,bots,items,workers,agents} = source
-  const {rows,byId} = workspaceIndex(source,now)
+  const {rows,byId,indexed} = workspaceIndex(source,now)
   const result = []
   const used = new Set()
   const botIds = new Map(bots.map(b=>[b.name,b.id]))
@@ -110,11 +123,12 @@ function hostRows(source, now, retained) {
     const task = {
       id:host.id + '/item/' + item.uid, host:host.id, lane, at, owner, source:'bot',
       ...itemText(item,lane,owner), number:item.number,
-      version:item.version, uid:item.uid, session, canReply:Boolean(session && lane !== 'done'),
-      jump:session ? {kind:'chat',bot:item.owner.botId,session} : folder?.jump,
+      version:item.version, uid:item.uid, closedAt:item.closedAt, session, canReply:Boolean(session),
+      jump:session ? {kind:'chat',bot:item.owner.botId,session}
+        : folder?.jump || (item.owner.botId ? {kind:'bot',bot:item.owner.botId} : null),
       hint:({planned:'计划',waiting:'等待',needs_you:'需回复'})[item.status],
       schedule:lane==='waiting' ? nextStart(item,source.times,now) : null,
-      question, choices:question.choices,
+      question, choices:lane==='done' ? [] : question.choices,
       urls:(item.links || []).filter(link=>link.kind==='url').map(link=>link.ref),
       awaitingAnswer:question.available && item.assignee?.kind!=='user',
       detail:[describe(item.wait),item.description,item.closeNote]
@@ -152,12 +166,16 @@ function hostRows(source, now, retained) {
     const chat = isBot && chats.get(session)
     const text = agentText(a,owner,chat?.botId===botIds.get(a.workspace) ? chat : null,session)
     const jump = isBot && session && a.kind === 'chat'
-      ? {kind:'chat',bot:botIds.get(a.workspace),session} : space?.jump
+      ? {kind:'chat',bot:botIds.get(a.workspace),session}
+      : space?.jump || (a.worktreeId
+        ? (a.worktreeId.startsWith('folder:') ? {kind:'workspace',id:a.worktreeId} : {kind:'worktree',id:a.worktreeId})
+        : null)
     const native = lane==='done' ? nativeTurn(host,a,session) : undefined
     if (parent && (parent.lane !== 'done' || lane === 'done')) {
-      if (parent.lane==='done' && session===parent.session && native) {
+      if (parent.lane==='done' && session===parent.session && a.kind==='chat') {
         parent.native = native
-        parent.at = Math.max(parent.at,native.at)
+        // A follow-up can finish after the Bot closed the original item.
+        parent.at = Math.max(parent.at,a.updatedAt)
         if (a.lastAssistantMessage && !parent.detail.includes(a.lastAssistantMessage)) {
           parent.detail = [a.lastAssistantMessage,parent.detail].filter(Boolean).join('\n\n')
         }
@@ -183,9 +201,9 @@ function hostRows(source, now, retained) {
     result.push({
       id:host.id + '/agent/' + key, host:host.id, lane, at:a.updatedAt, native, ...text,
       owner, source:isBot ? 'bot':'project',
-      session, jump, canReply:Boolean(session && a.kind === 'chat' && lane !== 'done'),
+      session, jump, canReply:Boolean(session && a.kind === 'chat'),
       hint:lane === 'needs' ? '待确认' : a.agent, workspace:a.workspace,
-      detail:[a.workspace, a.agent, a.lastAssistantMessage].filter(Boolean).join('\n\n')
+      agent:a.agent, detail:a.lastAssistantMessage || ''
     })
   }
   for (const space of rows) {
@@ -197,7 +215,7 @@ function hostRows(source, now, retained) {
       title:space.name, owner:space.project || space.name, source:'project',
       jump:space.jump, detail:[space.name,space.branch].filter(Boolean).join('\n')})
   }
-  return result
+  return {rows:result, workspaces:indexed}
 }
 
 function compareRows(a,b) {
@@ -210,13 +228,29 @@ function compareRows(a,b) {
   return b.at-a.at
 }
 
+function archivedJump(old, feed) {
+  if (old.jump) return old.jump
+  if (!feed) return null
+  const owner = old.owner || ''
+  const candidates = feed.workspaces
+    .filter(space=>space.jump)
+    .map(space=>({space, score:
+      (space.name===owner ? 4 : 0) +
+      (space.project===owner ? 1 : 0) +
+      (space.status?.lastActivityAt===old.at ? 2 : 0)}))
+    .sort((a,b)=>b.score-a.score)
+  return candidates[0]?.score > 0 ? {...candidates[0].space.jump} : null
+}
+
 export function build({data,problems}, now = Date.now(), retained = {}) {
   const hosts = data.map(d=>d.host)
-  const rows = data.flatMap(d=>hostRows(d,now,retained))
+  const feeds = data.map(d=>({host:d.host, ...hostRows(d,now,retained)}))
+  const rows = feeds.flatMap(feed=>feed.rows)
   const ids = new Set(rows.map(r=>r.id))
+  const feedFor = host => feeds.find(feed=>feed.host.id===host)
   for (const old of Object.values(retained)) {
     if (old.lane==='done' && !ids.has(old.id) && hosts.some(h=>h.id===old.host)) {
-      rows.push({...old,archived:true})
+      rows.push({...old, archived:true, jump:archivedJump(old, feedFor(old.host))})
     }
   }
   rows.sort(compareRows)
@@ -254,7 +288,7 @@ export async function syncReplies(board,readReceipts) {
 
 export function summary(board, read) {
   return {...board, rows:board.rows.map(row=>({
-    id:row.id,host:row.host,lane:row.lane,source:row.source,owner:row.owner,
+    id:row.id,host:row.host,lane:row.lane,source:row.source,owner:row.owner,agent:row.agent || '',
     title:row.title.slice(0,240),context:row.context || '',note:row.note || '',
     at:row.at ?? null,hint:row.hint || '',number:row.number || null,
     replied:!!row.replied,awaitingAnswer:!!row.awaitingAnswer && !row.agentNeedsAction,

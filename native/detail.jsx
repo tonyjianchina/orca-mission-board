@@ -41,15 +41,7 @@ function Questions({decisions,onPick,onSubmit}) {
     </section>)
 }
 
-export function renderDocument(node,text,fallback) {
-  const root = createRoot(node,{onUncaughtError:()=>{
-    queueMicrotask(()=>{
-      if (node.isConnected) fallback()
-    })
-  }})
-  flushSync(()=>root.render(<Body text={text}/>))
-  return ()=>root.unmount()
-}
+export {renderDocument} from './document.jsx'
 
 export function mount(node,{owner,eventId,actor,at,context,choices,source,waiting,preview,onError}) {
   const root = createRoot(node,{onUncaughtError:onError})

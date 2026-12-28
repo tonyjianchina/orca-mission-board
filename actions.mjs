@@ -46,9 +46,13 @@ export async function navigate(orca, task, child, run = cli) {
     await run(task.host,['bot','chats','open',dest.session,'--bot',dest.bot,'--focus'])
     return task.host === 'local' ? '已请求打开会话' : '已向配对主机请求打开会话'
   }
-  if (dest.kind === 'remote') {
+  if (dest.kind === 'worktree' || dest.kind === 'remote') {
     await run(task.host,['worktree','activate','--worktree','id:' + dest.id])
-    return '已向配对主机请求打开工作区'
+    return task.host === 'local' ? '已打开工作区' : '已向配对主机请求打开工作区'
+  }
+  if (dest.kind === 'bot') {
+    await run(task.host,['open','--new-window','--bot',dest.bot])
+    return task.host === 'local' ? '已打开 Bot' : '已向配对主机请求打开 Bot'
   }
   throw new Error('无法打开此目标')
 }
@@ -74,7 +78,7 @@ function answerFor(task,input) {
   if (input.choice===undefined && input.answers===undefined) {
     const text = typeof input.text==='string' && input.text.trim()
     if (!text || text.length>2000 || text.startsWith('--')) throw new Error('请核对回复内容')
-    const target = q?.event ? prefix+'（问题 '+q.event+'）' : prefix
+    const target = q?.event && task.lane!=='done' ? prefix+'（问题 '+q.event+'）' : prefix
     return {keys:['manual'],message:target ? target+'：'+text : text}
   }
   const answers = input.answers===undefined ? [input.choice] : input.answers
@@ -100,19 +104,23 @@ async function checkDestination(task,handle,run) {
   }
   if (!task.number) return
   const {item} = await run(task.host,['bot','item','show',String(task.number)])
+  // The displayed completion time may include a later turn in the same chat.
+  const changed = task.lane==='done'
+    ? item.status!=='done' || item.closedAt!==task.closedAt
+    : ['canceled','done'].includes(item.status) || (item.lastActivityAt || item.updatedAt)!==task.at
   if (item.uid!==task.uid || item.number!==task.number || item.chat?.id!==task.session ||
-      item.owner?.botId!==task.jump.bot || (item.lastActivityAt || item.updatedAt)!==task.at ||
-      ['canceled','done'].includes(item.status) || questionDetails(item).revision!==task.question.revision) {
+      item.owner?.botId!==task.jump.bot || changed || questionDetails(item).revision!==task.question.revision) {
     throw new Error('事项或问题已变化，请重新打开详情')
   }
 }
 
 export function replyHandler(run=cli,storage=new Map()) {
   const pending = new Set()
-  // The same question survives unrelated item edits and worker reloads.
+  // Follow-ups belong to one completion, independently of prior question receipts.
   function storageKey(task) {
+    const turn = task.lane==='done' ? ['done',task.at] : task.question?.event || task.at
     return createHash('sha256').update(JSON.stringify([
-      task.host,task.id,task.question?.event || task.at
+      task.host,task.id,turn
     ])).digest('hex')
   }
   async function receipts(task) {

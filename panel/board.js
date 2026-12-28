@@ -4,7 +4,7 @@ import {navigation} from './navigation.js'
 import {setupSidebar} from './sidebar.js'
 import {handleLinks,linkedText,webAddress} from './rich-text.js'
 import {clearImages,displayImages,previewImages} from './images.js'
-import {renderMarkdown} from './markdown.js'
+import {detailDocuments} from './documents.js'
 
 const views = {status:{...initial,mode:'status'},group:{...initial}}
 let state = views.group
@@ -14,7 +14,7 @@ const editor = !!api.document
 let board, selected, detail, hosts, toastTimer, loading, pendingLoad
 // The native bundle is built from the installed Orca release on this machine.
 const renderer = import('./native-detail.js').catch(()=>null)
-const documents = []
+let documents
 let nativeCard
 const drafts = new Map()
 let triggerClass
@@ -301,7 +301,7 @@ function updatePreview(row) {
   const content = [detail.detail,$('description').textContent,detail.context,...detail.choices.map(d=>d.question)]
   $('progress').hidden = !row.note || content.some(text=>text?.includes(row.note))
   $('noteLabel').textContent = notes[row.lane] || ''
-  renderMarkdown(row.note,$('note'))
+  documents.show($('note'),$('progress').hidden ? '' : row.note)
 }
 
 function pendingAnswers() {
@@ -375,11 +375,7 @@ function syncDetail() {
       b.disabled = disabled || (b.classList.contains('submit-picks') && !picks.size)
     }
   }
-  if (stale && selected.lane==='done') {
-    feedback('任务已更新，请重新打开详情',true,true)
-    return
-  }
-  if (blocked && !sending && selected.lane!=='done') {
+  if (blocked && !sending && (stale || selected.canReply)) {
     const received = Object.values(detail.receipts).includes('accepted')
     if (stale && (received || waiting)) {
       feedback(row?.lane==='needs' ? '任务有新的待处理内容，请重新打开详情' : '原会话已接收，任务已更新',false,true)
@@ -450,38 +446,32 @@ function decision(d,index) {
   return section
 }
 
-function showDocument(id,text,renderDocument) {
-  const node = $(id)
-  const fallback = ()=>renderMarkdown(text,node)
-  // Markdown is always available in the sidebar. The native renderer only
-  // replaces it when this build ships one for the current Orca release.
-  if (!text || !renderDocument) return renderMarkdown(text,node)
-  const content = el('div','bot-native')
-  node.replaceChildren(content)
-  documents.push(renderDocument(content,text,fallback))
-}
-
 function clearCard() {
-  for (const unmount of documents.splice(0)) unmount()
+  documents?.clear()
+  documents = null
   clearImages()
   nativeCard?.destroy()
   nativeCard = null
 }
 
 function displayDetail(r,data,native) {
+  documents = detailDocuments(native?.renderDocument)
   const mountCard = native?.mount
   detail = data
   data.grouped = r.canReply && data.available && unansweredChoices(data.choices,data.receipts).length>1
   data.picks ??= data.choices.map(()=>new Set())
   const context = $('context')
   const useCard = mountCard && (data.context || data.choices.length || data.images)
+  context.classList.remove('markdown')
   if (useCard) context.replaceChildren()
   else if (data.context?.length>170 && data.choices.length) {
     const more = el('details','')
     more.open = true
-    more.append(el('summary','','查看问题背景'),renderMarkdown(data.context))
+    const body = el('div','')
+    more.append(el('summary','','查看问题背景'),body)
+    documents.show(body,data.context)
     context.replaceChildren(more)
-  } else renderMarkdown(data.context,context)
+  } else documents.show(context,data.context)
   const ask = !!data.choices.length || !!data.images || !!useCard
   $('askCard').classList.toggle('ask',ask)
   $('askAuthor').hidden = !ask || !!useCard
@@ -524,12 +514,13 @@ function displayDetail(r,data,native) {
   $('compose').classList.toggle('other',replyCount>0)
   $('compose').dataset.number = replyCount ? replyCount+1 : ''
   $('reply').placeholder = replyCount ? '其他…' : '写下你的回复…'
-  $('jump').textContent = (r.host==='local'?'':'配对主机 · ')+(data.target==='chat'?'原会话 ↗':'工作区 ↗')
+  const target = data.target==='chat' ? '原会话 ↗' : data.target==='bot' ? 'Bot ↗' : '工作区 ↗'
+  $('jump').textContent = (r.host==='local'?'':'配对主机 · ')+target
   const description = data.detail || (r.context!==data.context ? r.context : '')
-  showDocument('description',description,native?.renderDocument)
+  documents.show($('description'),description)
   $('background').hidden = !description
   $('background').open = !data.choices.length
-  showDocument('criteria',data.criteria,native?.renderDocument)
+  documents.show($('criteria'),data.criteria)
   $('completion').hidden = !data.criteria || data.criteria===description
   $('completion').open = !data.choices.length && !description
   if (data.children?.length) $('children').append(el('h3','','关联任务'))
@@ -555,7 +546,7 @@ function cardFor(id) {
 }
 
 function draftKey(row) {
-  return JSON.stringify([row.id,row.revision || row.at])
+  return JSON.stringify([row.id,row.revision,row.at])
 }
 
 function closeDetail(restoreFocus=true) {
@@ -606,7 +597,12 @@ async function openDetail(r,trigger,stepping=false) {
   $('phase').textContent = r.replied && r.lane==='waiting' ? '已回复' : lanes[r.lane]
   $('stamp').textContent = relative(r.at)
   $('stamp').title = r.at ? fullTime(r.at) : ''
-  $('meta').textContent = [hosts.get(r.host).name,r.owner,r.number && '#'+r.number].filter(Boolean).join(' · ')
+  const meta = [hosts.get(r.host).name,r.owner,r.number && '#'+r.number]
+  if (r.agent) {
+    if (r.workspace && r.workspace!==r.owner) meta.push(r.workspace)
+    if (r.agent!==r.owner && !r.title.startsWith(r.agent+' ')) meta.push(r.agent)
+  }
+  $('meta').textContent = meta.filter(Boolean).join(' · ')
   $('schedule').replaceChildren()
   linkedText($('title'),r.title)
   feedback('')
@@ -719,14 +715,16 @@ document.addEventListener('keydown',event=>{
     event.preventDefault()
     if (selected) closeDetail()
     else change({lane:''})
-  } else if (!$('reading').hidden && !event.altKey && !event.metaKey && !event.ctrlKey &&
+  } else if (event.target!==$('reply') && !$('reading').hidden && !event.altKey && !event.metaKey && !event.ctrlKey &&
              ['ArrowLeft','ArrowRight'].includes(event.key)) {
     event.preventDefault()
     $(event.key==='ArrowLeft'?'prevResult':'nextResult').click()
   }
 })
 document.addEventListener('click',event=>{
-  if (!event.target.closest('#drawer,.card,#sidebar,button,input,select,label')) closeDetail()
+  // React may already have replaced the clicked SVG when the event bubbles.
+  if (event.composedPath().some(node=>node.matches?.('#drawer,.card,#sidebar,button,input,select,label,.diagram-viewer'))) return
+  closeDetail()
 })
 $('wide').hidden = editor
 $('wide').onclick = ()=>action('wide',null,$('wide'))
@@ -743,7 +741,7 @@ for (const b of $('mode').children) b.onclick = ()=>switchMode(b.dataset.mode)
 if (editor) api.document.get().catch(e=>message(e.message))
 api.plugin.on('updated',()=>fetchBoard())
 api.plugin.on('reply-state',data=>{
-  if (!detail || selected.id!==data.id || detail.revision!==data.revision) return
+  if (!detail || selected.id!==data.id || selected.at!==data.at || detail.revision!==data.revision) return
   if (data.receipts) Object.assign(detail.receipts,data.receipts)
   else detail.receipts[data.key] = data.status
   syncDetail()
