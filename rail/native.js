@@ -14,9 +14,13 @@ async function syncBoardReads(store, plugins, pluginKey, current) {
     const unread = !!marker || manual === start
     if (unread || ack >= start) turns.push([key, agent.updatedAt, start, unread])
   }
-  const result = await plugins.invokeCommand({
-    pluginKey, commandId:'syncRead', args:{turns}
+  const reply = await plugins.invokeCommand({
+    pluginKey, commandId:'syncRead', args:{turns,focused:document.hasFocus()}
   })
+  if (reply?.token && current() && document.hasFocus()) {
+    void navigateBoardTask(plugins,pluginKey,reply.token,current)
+  }
+  const result = reply?.acknowledge ?? reply
   if (!current() || !Array.isArray(result)) return
   const wanted = new Set(result)
   const latest = store.getState()
@@ -82,14 +86,19 @@ async function navigateBoardTask(plugins,pluginKey,token,current) {
 
 async function selectBoardTask({host,worktree,session},current) {
   if (!current()) return 'cancelled'
-  const executionHostId = 'runtime:'+encodeURIComponent(host)
+  const local = host==='local'
+  const executionHostId = local ? 'local' : 'runtime:'+encodeURIComponent(host)
+  const findTab = state=>state.unifiedTabsByWorktree[worktree]?.find(item=>
+    item.worktreeId===worktree && item.contentType==='agent-session' &&
+    item.entityId===session && no(state,item)===executionHostId)
+  if (local && session && !findTab(K.getState())) return 'missing'
   const opened = Eh(worktree,{
-    executionHostId,runtimeEnvironmentId:host,navigationIntent:'user-open',
+    executionHostId,runtimeEnvironmentId:local ? null : host,navigationIntent:'user-open',
     providesInitialSurface:!!session
   })
   if (!opened) return 'missing'
   const selected = state=>state.activeWorktreeId===worktree &&
-    state.activeWorkspaceExecutionHostId===executionHostId
+    (state.activeWorkspaceExecutionHostId ?? 'local')===executionHostId
   // A cold workspace receives its remote tabs asynchronously. A user who
   // moves on while that happens must never be pulled back into this tab.
   const deadline = Date.now()+16000
@@ -97,9 +106,7 @@ async function selectBoardTask({host,worktree,session},current) {
     const state = K.getState()
     if (!current() || !selected(state)) return 'cancelled'
     if (!session) return 'opened'
-    const tab = state.unifiedTabsByWorktree[worktree]?.find(item=>
-      item.worktreeId===worktree && item.contentType==='agent-session' &&
-      item.entityId===session && no(state,item)===executionHostId)
+    const tab = findTab(state)
     if (tab) {
       state.focusGroup(worktree,tab.groupId)
       state.activateTab(tab.id,{worktreeId:worktree})

@@ -99,6 +99,7 @@ export default function activate(orca) {
     })
   }
 
+  const navigation = pairedNavigation(orca)
   orca.commands.register('syncRead',input=>{
     if (!input?.turns) return refresh().then(()=>'已刷新任务看板')
     return serialize(async ()=>{
@@ -107,6 +108,9 @@ export default function activate(orca) {
       const updates = changes.filter(({row,read})=>(state.seen[row.id]===row.at)!==read)
       if (updates.length) await publish(board,updates)
       return acknowledge
+    }).then(acknowledge=>{
+      if (typeof input.focused!=='boolean') return acknowledge
+      return {acknowledge,token:navigation.pulse(input.focused)}
     })
   })
 
@@ -120,6 +124,9 @@ export default function activate(orca) {
   orca.panels.handle('snapshot',async (input,ctx)=>{
     if (!board || (input?.refresh && Date.now()-board.at > 2000)) await refresh()
     const {log,...snapshot} = summary(board,state?.seen || {})
+    if ((await startup).installed && !navigation.connected()) {
+      snapshot.railNotice = '跳转接口已更新，请按 ⌘R 重新加载 Orca 窗口，启用原会话跳转。'
+    }
     const view = ['group','status'].includes(input?.mode) ? input.mode : ''
     console.info('看板读取',ctx.panel.surface,snapshot.at,snapshot.counts.needs,snapshot.counts.running,view)
     return snapshot
@@ -148,8 +155,15 @@ export default function activate(orca) {
     return imageInfo(await illustrationFor(row))
   })
   orca.panels.handle('image',input=>imageChunk(find(input),input))
-  const openPaired = pairedNavigation(orca)
-  orca.panels.handle('jump',input=>navigate(orca,find(input),input.child,undefined,openPaired))
+  orca.panels.handle('jump',input=>{
+    const task = find(input)
+    const dest = input.child == null ? task.jump : task.children?.[input.child]?.jump
+    if (!input.tickets && (['history','session'].includes(dest?.kind) || task.host!=='local')) {
+      throw new Error('看板已更新，请按 ⌘R 重新加载 Orca 窗口')
+    }
+    return navigate(orca,task,input.child,undefined,navigation.open)
+  })
+  orca.panels.handle('jumpResult',input=>navigation.result(input.ticket))
   orca.panels.handle('mark',mark)
   orca.panels.handle('reply',async input=>{
     if (board.problems.length || Date.now()-board.at>90000) throw new Error('数据不完整，请先刷新')

@@ -5,7 +5,7 @@ import {homedir} from 'node:os'
 import {join} from 'node:path'
 import {questionDetails} from './model.mjs'
 import {unansweredChoices} from './panel/filter.js'
-import {boardDirectory,cli} from './sources.mjs'
+import {boardDirectory,cli,conversation} from './sources.mjs'
 import {pluginKey} from './rail/lifecycle.mjs'
 
 // Orca registers the editor file's parent as a workspace. Keep it independent
@@ -34,57 +34,91 @@ export async function showBoard(run = cli, key = pluginKey, directory = join(hom
   return result
 }
 
-// Status changes reach every window. Only the focused rail can claim a
-// request, once, and only the worker supplies the actual destination.
+async function history(host,session,reason,run) {
+  try {
+    const record = await conversation(host,session,run)
+    console.info('看板会话记录',createHash('sha256').update(session).digest('hex').slice(0,12),record.messages.length)
+    return {...record,reason}
+  } catch (error) {
+    console.warn('看板会话记录读取失败',error.message)
+    throw new Error('未能打开原会话，所属主机也没有返回可读的对话记录')
+  }
+}
+
+// Complete the panel request before waiting for the renderer command. The
+// opaque ticket is unique to this click. Only the worker resolves a target.
 export function pairedNavigation(orca) {
   let pending
+  let lastPulse = 0
+  const results = new Map()
+  function finish(result) {
+    const {token,target,timer} = pending
+    clearTimeout(timer)
+    pending = null
+    const reference = target.session
+      ? createHash('sha256').update(target.session).digest('hex').slice(0,12) : 'workspace'
+    console.info('看板会话跳转',reference,result)
+    results.set(token,{result,target})
+    setTimeout(()=>results.delete(token),30000).unref()
+  }
+  function pulse(focused) {
+    if (!lastPulse) console.info('看板跳转接口已连接')
+    lastPulse = Date.now()
+    if (pending && !pending.claimed && focused) return pending.token
+    return null
+  }
   orca.commands.register('navigatePaired',input=>{
     if (!pending || input?.token!==pending.token) return null
     if (!pending.claimed) {
       if (input.result!==undefined) return null
       pending.claimed = true
       clearTimeout(pending.timer)
-      pending.timer = setTimeout(()=>pending.finish('timeout'),18000)
+      pending.timer = setTimeout(()=>finish('timeout'),18000)
       return pending.target
     }
-    if (typeof input.result==='string') pending.finish(input.result)
+    if (typeof input.result==='string') finish(input.result)
     return null
   })
-  return (host,dest)=>{
-    if (pending) throw new Error('正在打开配对主机的任务，请稍候')
+  function open(host,dest) {
+    if (pending) throw new Error('正在打开会话，请稍候')
     const token = randomUUID()
     const target = {host,worktree:dest.id,session:dest.session}
-    return new Promise((resolve,reject)=>{
-      function finish(result) {
-        if (pending?.token!==token) return
-        clearTimeout(pending.timer)
-        pending = null
-        const reference = target.session
-          ? createHash('sha256').update(target.session).digest('hex').slice(0,12) : 'workspace'
-        console.info('看板配对跳转',reference,result)
-        if (result==='opened') {
-          resolve(target.session ? '已在本机打开原会话' : '已在本机打开配对主机的工作区')
-          return
-        }
-        const errors = {
-          unavailable:'请在 Orca 1.4.324 中启用看板活动栏，按 ⌘R 重新加载窗口后再试',
-          missing:'当前窗口找不到配对工作区，请检查侧栏中的主机连接',
-          timeout:'配对主机的会话标签页尚未同步，请刷新后重试',
-          cancelled:'窗口或工作区已切换，已停止跳转'
-        }
-        reject(new Error(errors[result] || '未能在当前窗口打开配对任务'))
-      }
-      pending = {token,target,finish,timer:setTimeout(()=>finish('unavailable'),3000)}
-      orca.host.call('statusBar.update',{id:'navigation',visible:false,text:token})
-        .catch(()=>finish('unavailable'))
-    })
+    const timer = setTimeout(()=>{
+      if (pending?.token===token) finish(lastPulse> Date.now()-8000 ? 'unclaimed' : 'unavailable')
+    },6500)
+    pending = {token,target,timer}
+    // The periodic read sync also carries an unclaimed ticket, so a missed
+    // status notification or transient focus change cannot drop the click.
+    orca.host.call('statusBar.update',{id:'navigation',visible:false,text:token})
+      .catch(()=>console.warn('看板跳转通知未送达'))
+    return {ticket:token}
   }
+  async function result(token) {
+    if (pending?.token===token) return {ticket:token}
+    const settled = results.get(token)
+    if (!settled) throw new Error('跳转请求已过期，请重试')
+    results.delete(token)
+    const {result,target} = settled
+    if (result==='opened') return target.session ? '已在本机打开原会话' : '已打开工作区'
+    if (result==='cancelled') throw new Error('窗口或工作区已切换，已停止跳转')
+    if (target.session) {
+      const reason = result==='unavailable'
+        ? '窗口尚未连接跳转接口，请按 ⌘R 重载 Orca 后重试。当前显示会话记录。'
+        : '未能选中原标签页，当前显示会话记录。'
+      return history(target.host,target.session,reason)
+    }
+    if (result==='missing') throw new Error('当前窗口找不到配对工作区，请检查侧栏中的主机连接')
+    throw new Error('当前窗口未能打开工作区，请检查看板活动栏')
+  }
+  return {open,pulse,result,connected:()=>lastPulse>0}
 }
 
 export async function navigate(orca, task, child, run = cli, openPaired) {
   const dest = child == null ? task.jump : task.children?.[child]?.jump
   if (!dest) throw new Error('没有可用的跳转目标')
-  if (task.host!=='local' && (['session','worktree','remote'].includes(dest.kind) ||
+  if (dest.kind==='history') return history(task.host,dest.session,'原标签页已关闭，当前显示会话记录。',run)
+  if (dest.kind==='session') return openPaired(task.host,dest)
+  if (task.host!=='local' && (['worktree','remote'].includes(dest.kind) ||
       (dest.kind==='workspace' && dest.id.startsWith('folder:')))) {
     return openPaired(task.host,dest)
   }

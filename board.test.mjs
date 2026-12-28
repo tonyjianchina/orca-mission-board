@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import {dirname,join} from 'node:path'
 import {imageInfo,imageChunk,latestIllustration} from './attachments.mjs'
 import {build,summary,badge,syncReplies} from './model.mjs'
-import {collector,day} from './sources.mjs'
+import {collector,conversation,day} from './sources.mjs'
 import {initial,select,directoryFor,ownerKey,searchDirectory} from './panel/filter.js'
 import {navigate,pairedNavigation,replyHandler,showBoard} from './actions.mjs'
 import {findPython,installationKey} from './rail/lifecycle.mjs'
@@ -225,9 +225,9 @@ test('跳转仅使用工作进程解析的会话和工作区，独立主机路�
   const calls = []
   const run = async (...args)=>calls.push(args)
   await navigate(null,board.rows[1],null,run)
-  await navigate({host:{call:async (...args)=>{calls.push(args);return {opened:true}}}},board.rows[0],0,run)
+  await navigate(null,board.rows[0],0,assert.fail,run)
   assert.deepEqual(calls[0],['peer',['bot','chats','open','thread','--bot','a','--focus']])
-  assert.deepEqual(calls[1],['workspace.open',{workspaceId:'identity:one'}])
+  assert.deepEqual(calls[1],['local',{kind:'session',id:'repo::/a',session:'worker'}])
 })
 
 test('所有卡片都有跳转入口，隐藏看板工作区与无会话事项也解析出目标',()=>{
@@ -249,13 +249,33 @@ test('所有卡片都有跳转入口，隐藏看板工作区与无会话事项�
   const result = build({data:[source],problems:[]},now)
   const byId = id=>result.rows.find(row=>row.id===id)
   assert.deepEqual(byId('local/item/no-chat').jump,{kind:'workspace',id:'folder:owner-bot'})
-  assert.deepEqual(byId('local/agent/board-session').jump,{kind:'workspace',id:'identity:board'})
+  assert.deepEqual(byId('local/agent/board-session').jump,{kind:'session',id:hiddenTree.id,session:'board-session'})
   assert.equal(byId('local/space/identity:board'),undefined)
   assert.deepEqual(byId('local/agent/terminal-pane').jump,{kind:'worktree',id:'repo::/tree-only'})
   assert.ok(summary(result,{}).rows.every(row=>row.jump))
 })
 
-test('跨天保留的摘要按所属工作区补出跳转目标',()=>{
+test('已关闭的项目会话按原主机与会话 ID 回看消息，拒绝串话和工具事件',async()=>{
+  const session = '12345678-abcd-abcd-abcd-123456789abc'
+  const old = {id:'local/agent/'+session,host:'local',lane:'done',at:now,
+    source:'project',owner:'checkout',title:'已关闭的任务'}
+  const result = build({data:[data],problems:[]},now+day+1,{[old.id]:old})
+  const row = result.rows.find(r=>r.id===old.id)
+  assert.deepEqual(row.jump,{kind:'history',session})
+  const record = await navigate(null,row,null,async(host,args)=>{
+    assert.equal(host,'local')
+    assert.deepEqual(args,['agent','read','orca_session_id:'+session,'--limit','100'])
+    return {orcaSessionId:session,entries:[
+      {kind:'message',role:'user',text:'问题'},
+      {kind:'tool',role:'assistant',text:'工具'},
+      {kind:'message',role:'assistant',text:'结果'}
+    ]}
+  })
+  assert.deepEqual(record.messages,[{role:'user',text:'问题'},{role:'assistant',text:'结果'}])
+  await assert.rejects(conversation('local',session,async()=>({orcaSessionId:'other'})),/不匹配/)
+})
+
+test('缺少会话 ID 的跨天摘要按所属工作区补出跳转目标',()=>{
   const old = {id:'local/agent/retained',host:'local',lane:'done',at:now,title:'旧任务',
     source:'project',owner:'checkout',note:'',number:null}
   const result = build({data:[data],problems:[]},now+day+1,{[old.id]:old})
@@ -318,24 +338,30 @@ test('只有当前窗口可领取一次跳转，过期回执、并发点击和�
     assert.equal(name,'statusBar.update')
     signal = input
   }}}
-  const open = pairedNavigation(orca)
+  const navigation = pairedNavigation(orca)
   const task = {host:'peer',jump:{kind:'remote',id:'repo::/a'},
     children:[{jump:{kind:'worktree',id:'repo::/b'}}]}
-  const jump = child=>navigate(orca,task,child,assert.fail,open)
-  const first = jump()
+  const jump = child=>navigate(orca,task,child,assert.fail,navigation.open)
+  const first = await jump()
   assert.equal(signal.visible,false)
   const token = signal.text
+  assert.equal(first.ticket,token)
+  assert.equal(navigation.pulse(false),null)
+  assert.equal(navigation.pulse(true),token)
+  assert.deepEqual(await navigation.result(token),first)
   assert.equal(exchange({token:'old'}),null)
   assert.deepEqual(exchange({token}),{host:'peer',worktree:'repo::/a',session:undefined})
   assert.equal(exchange({token}),null)
+  assert.equal(navigation.pulse(true),null)
   await assert.rejects(jump(0),/正在打开/)
   exchange({token,result:'opened'})
-  assert.match(await first,/本机/)
-  const second = jump(0)
+  assert.match(await navigation.result(token),/已打开工作区/)
+  await assert.rejects(navigation.result(token),/过期/)
+  const second = await jump(0)
   assert.equal(exchange({token,result:'opened'}),null)
   assert.equal(exchange({token:signal.text}).worktree,'repo::/b')
   exchange({token:signal.text,result:'missing'})
-  await assert.rejects(second,/找不到配对工作区/)
+  await assert.rejects(navigation.result(second.ticket),/找不到配对工作区/)
 })
 
 test('重复打开复用同一文件，只隐藏精确匹配的本机看板文件夹',async t=>{

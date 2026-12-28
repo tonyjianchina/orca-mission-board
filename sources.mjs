@@ -143,6 +143,29 @@ export async function agentMessage(host, session, run = cli) {
   }
 }
 
+// Read only the conversation named by the worker's card. Tool calls and
+// internal events are not part of the user-facing chat.
+export async function conversation(host,session,run=cli) {
+  const result = await run(host,['agent','read','orca_session_id:'+session,'--limit','100'])
+  if (result?.orcaSessionId?.replace(/^orca_session_id:/,'')!==session) {
+    throw new Error('返回的会话与任务不匹配')
+  }
+  const messages = []
+  let remaining = 120000
+  let limited = !!result.limited
+  for (const entry of [...(result.entries || [])].reverse()) {
+    if (entry.kind!=='message' || !['user','assistant'].includes(entry.role) ||
+        typeof entry.text!=='string' || !entry.text.trim()) continue
+    if (!remaining) { limited = true; break }
+    if (entry.text.length>remaining) limited = true
+    const text = entry.text.slice(-remaining)
+    messages.unshift({role:entry.role,text})
+    remaining -= text.length
+  }
+  if (!messages.length) throw new Error('该会话暂无可显示的消息')
+  return {messages,limited}
+}
+
 // Replace the flattened preview at the end of a row's detail with the full
 // message. Returns the original detail when nothing matches.
 export function expandDetail(detail, full) {

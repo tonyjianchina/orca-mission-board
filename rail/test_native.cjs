@@ -34,7 +34,7 @@ const entry = process.env.BOARD_TEST_DIR
   ? fs.readFileSync(path.join(assets,'App-B2mvEcb7.js'),'utf8').split('async function syncBoardReads(').pop()
   : fs.readFileSync(path.join(__dirname,'native.js'),'utf8').split('async function syncBoardReads(').pop()
 const bridgeSource = 'async function syncBoardReads('+entry.split('/*mission-board:end*/')[0]
-const sync = vm.runInNewContext(bridgeSource+'\nsyncBoardReads')
+const sync = vm.runInNewContext(bridgeSource+'\nsyncBoardReads',{document:{hasFocus:()=>true}})
 function createStore(agents,pluginKey) {
   let state
   const set = fn => { state={...state,...fn(state)} }
@@ -68,26 +68,40 @@ async function testNavigation(pluginKey) {
     document:{hasFocus:()=>true},K:{getState:()=>state},no:(_,tab)=>tab.executionHostId,
     Gi:id=>focused.push(id),setTimeout,
     Eh(id,options) {
-      assert.equal(options.runtimeEnvironmentId,host)
-      assert.equal(options.executionHostId,wanted.executionHostId)
+      if (options.executionHostId==='local') assert.equal(options.runtimeEnvironmentId,null)
+      else {
+        assert.equal(options.runtimeEnvironmentId,host)
+        assert.equal(options.executionHostId,wanted.executionHostId)
+      }
       state.activeWorktreeId = id
       state.activeWorkspaceExecutionHostId = options.executionHostId
       return {primaryTabId:null}
     }
   }
-  const receive = vm.runInNewContext(bridgeSource+'\nnavigateBoardTask',bindings)
+  const [receive,poll] = vm.runInNewContext(bridgeSource+'\n;[navigateBoardTask,syncBoardReads]',bindings)
   let exchange
-  const plugins = {invokeCommand:({args})=>exchange(args)}
+  let notify = true
+  const plugins = {invokeCommand:({commandId,args})=>commandId==='syncRead'
+    ? {acknowledge:[],token:navigation.pulse(args.focused)}
+    : exchange(args)}
   const orca = {
     commands:{register:(_,handler)=>{exchange=handler}},
     host:{call:async (name,input)=>{
       assert.equal(name,'statusBar.update')
-      await receive(plugins,pluginKey,input.text,()=>true)
+      if (notify) await receive(plugins,pluginKey,input.text,()=>true)
     }}
   }
-  const open = pairedNavigation(orca)
+  const navigation = pairedNavigation(orca)
   const task = {host,jump:{kind:'session',id:worktree,session:'second'}}
-  const jump = ()=>navigate(orca,task,null,assert.fail,open)
+  const jump = async ()=>{
+    const {ticket} = await navigate(orca,task,null,assert.fail,navigation.open)
+    for (let i=0;i<100;i++) {
+      const result = await navigation.result(ticket)
+      if (!result.ticket) return result
+      await new Promise(resolve=>setTimeout(resolve,10))
+    }
+    assert.fail('no navigation response')
+  }
   const cold = jump()
   setTimeout(()=>tabs.push(wanted),20)
   assert.match(await cold,/原会话/)
@@ -100,6 +114,13 @@ async function testNavigation(pluginKey) {
   setTimeout(()=>{state.activeWorktreeId='elsewhere'},20)
   await assert.rejects(cancelled,/停止跳转/)
   assert.deepEqual(focused,['tab-2','tab-2'])
+  task.host = 'local'
+  notify = false
+  state.agentStatusByPaneKey = new Map()
+  const local = jump()
+  await poll(bindings.K,plugins,pluginKey,()=>true)
+  assert.match(await local,/原会话/)
+  assert.equal(state.active.id,'local')
   console.log('Paired navigation: delayed tab, sibling, wrong host and cancellation passed')
 }
 

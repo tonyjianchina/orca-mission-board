@@ -172,7 +172,7 @@ function hostRows(source, now, retained) {
         : null)
     // The renderer indexes remote tabs by the runtime's worktree ID. The
     // SDK may have replaced it with an identity selector in the directory.
-    if (!isBot && host.id!=='local' && a.kind==='chat' && session && a.worktreeId) {
+    if (!isBot && a.kind==='chat' && session && a.worktreeId) {
       jump = {kind:'session',id:a.worktreeId,session}
     }
     const native = lane==='done' ? nativeTurn(host,a,session) : undefined
@@ -234,6 +234,15 @@ function compareRows(a,b) {
 }
 
 function archivedJump(old, feed) {
+  // Older inbox summaries only retained the compound row ID. A closed
+  // project chat has no tab to select, but its exact transcript can survive.
+  const prefix = old.host+'/agent/'
+  if (old.source==='project' && old.id.startsWith(prefix)) {
+    const session = old.id.slice(prefix.length)
+    if (/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(session)) {
+      return {kind:'history',session}
+    }
+  }
   if (old.jump) return old.jump
   if (!feed) return null
   const owner = old.owner || ''
