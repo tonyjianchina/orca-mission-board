@@ -37,18 +37,20 @@ export async function showBoard(run = cli, key = pluginKey, directory = join(hom
 export async function navigate(orca, task, child, run = cli) {
   const dest = child == null ? task.jump : task.children?.[child]?.jump
   if (!dest) throw new Error('没有可用的跳转目标')
-  if (dest.kind === 'workspace') {
+  // Activating a worktree via the paired CLI would open it on the other Mac.
+  const pairedTree = dest.kind === 'worktree' && task.host !== 'local'
+  if (dest.kind === 'workspace' || dest.kind === 'remote' || pairedTree) {
     const result = await orca.host.call('workspace.open',{workspaceId:dest.id})
     if (!result.opened) throw new Error('工作区未打开')
-    return '已打开工作区'
+    return task.host === 'local' ? '已打开工作区' : '已在本机打开配对主机的工作区'
   }
   if (dest.kind === 'chat') {
     await run(task.host,['bot','chats','open',dest.session,'--bot',dest.bot,'--focus'])
     return task.host === 'local' ? '已请求打开会话' : '已向配对主机请求打开会话'
   }
-  if (dest.kind === 'worktree' || dest.kind === 'remote') {
+  if (dest.kind === 'worktree') {
     await run(task.host,['worktree','activate','--worktree','id:' + dest.id])
-    return task.host === 'local' ? '已打开工作区' : '已向配对主机请求打开工作区'
+    return '已打开工作区'
   }
   if (dest.kind === 'bot') {
     await run(task.host,['open','--new-window','--bot',dest.bot])

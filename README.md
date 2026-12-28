@@ -16,7 +16,9 @@ Orca 1.4 系列插件（`mission-board`），按状态查看已配对主机的 B
 
 每 30 秒读取已配对主机的 Agent、派发关系和 Bot 事项，项目目录约每分钟更新一次。使用本机 Orca CLI 和插件 SDK，按主机、事项 UID、会话和派发关联去重。工作区有对应 Agent 时只展示任务。最近完成展示 24 小时内的结果和跨天保留的未读摘要。
 
-每张卡片和关联任务都有「直达」入口：Bot 事项、Bot 聊天会话打开原会话，其余 Agent 会话和工作区打开所属工作区，本机工作树通过 `worktree activate` 打开。看板专用的隐藏文件夹工作区仍作为跳转目标解析，但不会出现在工作区列表里。跨天保留的未读摘要按所属工作区补出跳转目标。配对主机的跳转请求交给该主机。
+每张卡片和关联任务都有「直达」入口：Bot 事项、Bot 聊天会话打开原会话，其余 Agent 会话和工作区打开所属工作区，本机工作树通过 `worktree activate` 打开。看板专用的隐藏文件夹工作区仍作为跳转目标解析，但不会出现在工作区列表里。跨天保留的未读摘要按所属工作区补出跳转目标。配对主机的工作区在当前 Mac 的 Orca 窗口打开，Bot 聊天和 Bot 主页仍交给所属主机打开。
+
+会话卡片、详情和未读摘要保留完整的标签页标题。Bot 主对话使用默认名称时显示「主对话」。近期请求和进展仅作补充说明。
 
 「未读」是当前主机、来源、分组和搜索范围内完成结果的子集。结果加载成功后自动已读，左右方向键连续阅读，Esc 先关闭详情再退出筛选。「全部已读」直接标记当前范围。新一轮完成会重新提醒。首次接入以启动时间为基线，继承旧版已阅记录，原生有效标记可补回历史未读。看板仅存储读标记和未读卡片摘要。
 
@@ -47,7 +49,7 @@ Orca 1.4.324 的活动栏适配器每 5 秒以及计数变化时核对本机已�
 ### 从 GitHub 安装
 
 ```sh
-orca plugin install tonyjianchina/orca-mission-board@v1.4.4 --json
+orca plugin install tonyjianchina/orca-mission-board@v1.4.5 --json
 ```
 
 首次安装时请核对发布者、来源、可信工作进程和工作区读写权限。插件沿用原来的活动栏适配方式，会尝试修改 Orca.app 的活动栏脚本，备份与恢复方法见下文。只想使用看板时也可以通过左下角计数或命令进入。
@@ -69,7 +71,7 @@ export ORCA_BOARD_BUILD_DEPS="$(mktemp -d)"
 cp native/package*.json "$ORCA_BOARD_BUILD_DEPS/"
 npm ci --prefix "$ORCA_BOARD_BUILD_DEPS" --ignore-scripts --no-audit --no-fund
 node native/build.mjs --markdown-only
-orca plugin check .orca/releases/1.4.4 --json
+orca plugin check .orca/releases/1.4.5 --json
 ```
 
 ### 活动栏入口

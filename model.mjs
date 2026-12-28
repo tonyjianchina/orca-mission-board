@@ -73,7 +73,7 @@ function workspaceIndex({spaces,trees,hiddenSpaces=[],hiddenTrees=[],projects,ag
   }
   for (const space of indexed) {
     // workspace.list rows open through the host API; folder-shaped agent
-    // fallbacks keep the same id shape. Other worktrees activate through CLI.
+    // fallbacks keep the same id shape. Local worktrees activate through CLI.
     if (space.sdk || space.id.startsWith('folder:')) space.jump = {kind:'workspace',id:space.id}
     else space.jump = {kind:'worktree',id:space.id}
   }
@@ -164,7 +164,7 @@ function hostRows(source, now, retained) {
     const isBot = botIds.has(a.workspace) && a.worktreeId?.startsWith('folder:')
     const owner = isBot ? a.workspace : a.repo || space?.project || a.workspace || a.agent
     const chat = isBot && chats.get(session)
-    const text = agentText(a,owner,chat?.botId===botIds.get(a.workspace) ? chat : null,session)
+    const text = agentText(a,owner,chat?.botId===botIds.get(a.workspace) ? chat : null)
     const jump = isBot && session && a.kind === 'chat'
       ? {kind:'chat',bot:botIds.get(a.workspace),session}
       : space?.jump || (a.worktreeId
@@ -289,7 +289,7 @@ export async function syncReplies(board,readReceipts) {
 export function summary(board, read) {
   return {...board, rows:board.rows.map(row=>({
     id:row.id,host:row.host,lane:row.lane,source:row.source,owner:row.owner,agent:row.agent || '',
-    title:row.title.slice(0,240),context:row.context || '',note:row.note || '',
+    title:row.title,context:row.context || '',note:row.note || '',
     at:row.at ?? null,hint:row.hint || '',number:row.number || null,
     replied:!!row.replied,awaitingAnswer:!!row.awaitingAnswer && !row.agentNeedsAction,
     schedule:row.lane==='waiting' ? row.schedule : null,

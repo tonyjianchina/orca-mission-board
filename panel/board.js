@@ -339,6 +339,7 @@ function syncDetail() {
     detail.preview = row
   }
   if (row) {
+    if (!row.number && $('title').textContent!==row.title) $('title').textContent = row.title
     $('phase').className = answered ? 'waiting' : row.lane
     $('phase').textContent = answered ? '已回复' : lanes[row.lane]
   }
@@ -527,7 +528,7 @@ function displayDetail(r,data,native) {
   if (data.children?.length) $('children').append(el('h3','','关联任务'))
   for (const [index,c] of (data.children || []).entries()) {
     const line = el('div','')
-    line.append(linkedText(el('span',''),short[c.lane]+' · '+c.title))
+    line.append(el('span','',[short[c.lane],c.title].filter(Boolean).join(' · ')))
     if (c.jump) {
       const b = button('','打开 ↗',()=>action('jump',{id:r.id,child:index},b))
       line.append(b)
@@ -607,7 +608,8 @@ async function openDetail(r,trigger,stepping=false) {
   }
   $('meta').textContent = meta.filter(Boolean).join(' · ')
   $('schedule').replaceChildren()
-  linkedText($('title'),r.title)
+  if (r.number) linkedText($('title'),r.title)
+  else $('title').textContent = r.title
   feedback('')
   $('context').textContent = '正在读取…'
   $('children').replaceChildren()

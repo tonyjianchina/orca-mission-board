@@ -69,8 +69,7 @@ function required(response, field) {
   return response[field]
 }
 
-// Optional fallback for anonymous Bot sessions only. Keep chat bodies out of the
-// collector cache. A missing chat list should not disable actions on other rows.
+// Recent requests only supply context for anonymous Bot sessions.
 async function chatSubjects(query,bots,agents,items,workers) {
   const botIds = new Map(bots.map(bot=>[bot.name,bot.id]))
   const linked = new Set(items.filter(i=>i.status!=='done').map(i=>i.chat?.id))
@@ -86,7 +85,8 @@ async function chatSubjects(query,bots,agents,items,workers) {
   for (const a of agents) {
     const botId = botIds.get(a.workspace)
     if (!botId || a.kind!=='chat' || !a.worktreeId?.startsWith('folder:')) continue
-    if (!a.orcaSessionId || linked.has(a.orcaSessionId) || specificTitle(a.title,a.workspace,a.agent)) continue
+    if (!a.orcaSessionId || linked.has(a.orcaSessionId)) continue
+    if (a.title!=='Home' && specificTitle(a.title,a.workspace,a.agent)) continue
     if (a.state==='done' && (completed.has(a.orcaSessionId) || a.updatedAt < Date.now()-day)) continue
     if (!pending.has(botId)) pending.set(botId,new Map())
     const sessions = pending.get(botId)
@@ -97,7 +97,6 @@ async function chatSubjects(query,bots,agents,items,workers) {
       const chats = required(await query('bot','chats','--bot',botId),'chats')
       return chats.filter(c=>!c.closed && sessions.has(c.id)).map(c=>({
         id:c.id, botId, home:c.home===true || c.homeOf==='owner',
-        title:c.home ? '' : specificTitle(c.title),
         subject:Math.abs(c.lastActivityAt-sessions.get(c.id)) < 60000 ? requestSubject(c.lastAsked) : ''
       }))
     } catch {
