@@ -5,7 +5,7 @@ import {homedir} from 'node:os'
 import {join} from 'node:path'
 import {questionDetails} from './model.mjs'
 import {unansweredChoices} from './panel/filter.js'
-import {boardDirectory,cli,conversation} from './sources.mjs'
+import {boardDirectory,cli} from './sources.mjs'
 import {pluginKey} from './rail/lifecycle.mjs'
 
 // Orca registers the editor file's parent as a workspace. Keep it independent
@@ -32,17 +32,6 @@ export async function showBoard(run = cli, key = pluginKey, directory = join(hom
     if (error.message!=='repo_not_found') console.warn('无法隐藏看板目录',error.message)
   }
   return result
-}
-
-async function history(host,session,reason,run) {
-  try {
-    const record = await conversation(host,session,run)
-    console.info('看板会话记录',createHash('sha256').update(session).digest('hex').slice(0,12),record.messages.length)
-    return {...record,reason}
-  } catch (error) {
-    console.warn('看板会话记录读取失败',error.message)
-    throw new Error('未能打开原会话，所属主机也没有返回可读的对话记录')
-  }
 }
 
 // Complete the panel request before waiting for the renderer command. The
@@ -87,7 +76,7 @@ export function pairedNavigation(orca) {
     if (pending) throw new Error('正在打开会话，请稍候')
     if (!panel?.id) throw new Error('无法识别来源窗口，请重新打开看板')
     const token = panel.surface+':'+randomUUID()
-    const target = {host,worktree:dest.id,session:dest.session ?? null}
+    const target = {host,worktree:dest.id ?? null,session:dest.session ?? null}
     const timer = setTimeout(()=>{
       if (pending?.token===token) finish(lastPulse> Date.now()-8000 ? 'unclaimed' : 'unavailable')
     },6500)
@@ -108,6 +97,7 @@ export function pairedNavigation(orca) {
     if (result==='cancelled') throw new Error('窗口或工作区已切换，已停止跳转')
     if (result==='unavailable') throw new Error('请按 ⌘R 重新加载 Orca 窗口，启用原会话跳转')
     if (result==='unclaimed') throw new Error('来源窗口未接收跳转请求，请重新打开看板')
+    if (result==='gone') throw new Error('原会话已删除或无法恢复')
     if (result==='missing') throw new Error('当前窗口找不到对应工作区，请检查侧栏中的主机连接')
     if (result==='tab-missing' || result==='timeout') throw new Error('当前窗口未找到原会话标签页')
     if (session) throw new Error('未能选中原会话标签页')
@@ -119,7 +109,6 @@ export function pairedNavigation(orca) {
 export async function navigate(orca, task, child, run = cli, openPaired) {
   const dest = child == null ? task.jump : task.children?.[child]?.jump
   if (!dest) throw new Error('没有可用的跳转目标')
-  if (dest.kind==='history') return history(task.host,dest.session,'原标签页已关闭，当前显示会话记录。',run)
   if (dest.kind==='session' || (dest.kind==='chat' && dest.id)) return openPaired(task.host,dest)
   if (task.host!=='local' && (['worktree','remote'].includes(dest.kind) ||
       (dest.kind==='workspace' && dest.id.startsWith('folder:')))) {

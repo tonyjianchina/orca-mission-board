@@ -35,27 +35,12 @@ function message(text,origin) {
   $('toast').hidden = !text
   toastTimer = setTimeout(()=>$('toast').hidden=true,4000)
 }
-function showConversation(record,title) {
-  const dialog = $('conversation')
-  $('conversationTitle').textContent = title
-  $('conversationStatus').textContent = record.reason+(record.limited ? ' 仅显示最近的消息。' : '')
-  const list = $('messages')
-  list.replaceChildren(...record.messages.map(({role,text})=>{
-    const entry = el('article',role)
-    entry.append(el('strong','',role==='user' ? '用户' : '助手'),el('div','',text))
-    return entry
-  }))
-  dialog.showModal()
-  list.scrollTop = list.scrollHeight
-}
-
 async function action(name,input,control) {
   const origin = $('drawer').contains(control) ? selected : null
   const selection = selected
   control.disabled = true
   try {
     if (name!=='jump') return message(await request(name,input),origin)
-    const title = input.child == null ? board.rows.find(r=>r.id===input.id)?.title : detail?.children[input.child]?.title
     message('正在定位…',origin)
     let result = await request(name,{...input,tickets:true})
     while (result?.ticket) {
@@ -63,10 +48,7 @@ async function action(name,input,control) {
       result = await request('jumpResult',{ticket:result.ticket})
     }
     if (selection!==selected) return
-    if (result?.messages) {
-      message('',origin)
-      showConversation(result,title || '会话记录')
-    } else message(result,origin)
+    message(result,origin)
   }
   catch(error) { message(error.message,origin) }
   finally { control.disabled = false }
@@ -356,7 +338,7 @@ function syncJump(row) {
   jump.hidden = !row?.jump
   if (jump.hidden) return
   const kind = row.target ?? detail?.target
-  const target = {chat:'原会话 ↗',session:'原会话 ↗',history:'查看会话记录',bot:'Bot ↗'}[kind] || '工作区 ↗'
+  const target = {chat:'原会话 ↗',session:'原会话 ↗',bot:'Bot ↗'}[kind] || '工作区 ↗'
   jump.textContent = (row.host==='local'?'':'配对主机 · ')+target
 }
 
@@ -754,11 +736,8 @@ $('reply').oninput = ()=>{
   syncDetail()
 }
 $('jump').onclick = ()=>action('jump',{id:selected.id},$('jump'))
-$('conversationClose').onclick = ()=>$('conversation').close()
-$('conversation').onclose = ()=>$('messages').replaceChildren()
 $('close').onclick = ()=>closeDetail()
 document.addEventListener('keydown',event=>{
-  if ($('conversation').open) return
   if (event.isComposing || event.defaultPrevented || event.target.matches('input,select')) return
   if (event.key==='Escape' && (selected || state.lane)) {
     event.preventDefault()

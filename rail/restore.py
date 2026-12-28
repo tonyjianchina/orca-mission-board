@@ -65,12 +65,12 @@ BADGE_RAIL_324 = (
     '1.4.324', RUNTIME,
     '38dde609b9e31b39aabf0e9ea90f3f88eb97fd1c907c384d5b786235c1d5ac98',
     '2337b411ad7041c3c9d35babf2dc096aad89ded2c640672bafbe8bf6e58a436f',
-    '714cb3a38a38e31c11d2706142df0bc76cac39c4fc7e16c31b621e59ecb8d41d',
+    'c68a9974dc88b122ead5158e1332c2b05c1cff82c00bcdf4cced18f730fbb391',
 )
 BADGE_GROUPED_324 = (
     *BADGE_RAIL_324[:3],
     'bd0741dfdd6d05cf9a59508a4c9175cc29ce2c318ca8c5ad867e5a8ccc54541e',
-    '4e95ff407b88b4717a2e47e9ec594156fba3f4ed269d8bb74a7e2e73406dfc64',
+    '3c85446fdee9538a123bed8c321d94a7b7b6c9bbe07f916b7ccbc20d2a569d41',
 )
 WORKTREE_FILE_324 = 'WorktreeList-C1WVeL5N.js'
 BADGE_RELEASE_324 = (
@@ -81,6 +81,8 @@ BADGE_RELEASE_324 = (
 # Previous, equal-length installations are valid inputs only. Neither these
 # hashes nor the optional Bot provider authorize a startup write.
 LEGACY_RAIL = frozenset((
+    '4e95ff407b88b4717a2e47e9ec594156fba3f4ed269d8bb74a7e2e73406dfc64',
+    '714cb3a38a38e31c11d2706142df0bc76cac39c4fc7e16c31b621e59ecb8d41d',
     '93fd32bd7cf5f0569ff2bc81a2eae0d8ec6a0b124e1815a3aac0f270ef438f0d',
     '312bfc46b42338e9904b04afd6c445f565ee71770416aa5cc9667b11cccd5366',
     'ff2e43b1f2fbd246268ea1852986a1152da022e0406f03715ca9a6bb1b993440',

@@ -244,13 +244,12 @@ function compareRows(a,b) {
 }
 
 function archivedJump(old, feed) {
-  // Older inbox summaries only retained the compound row ID. A closed
-  // project chat has no tab to select, but its exact transcript can survive.
+  // The original host can resolve a closed session without a workspace hint.
   const prefix = old.host+'/agent/'
   if (old.source==='project' && old.id.startsWith(prefix)) {
     const session = old.id.slice(prefix.length)
     if (/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(session)) {
-      return {kind:'history',session}
+      return {kind:'session',session}
     }
   }
   if (old.jump) return old.jump

@@ -111,7 +111,26 @@ async function selectBoardTask({host,worktree,session},current) {
     // A paired runtime can expose a different workspace key in this window.
     const loaded = Object.values(initial.unifiedTabsByWorktree).flat().filter(item=>matches(initial,item))
     if (loaded.length===1) worktree = loaded[0].worktreeId
-    else if (local) return 'tab-missing'
+    else if (!worktree) {
+      // Orca's native history reveal resolves the workspace on the owning host.
+      const deadline = Date.now()+16000
+      const {activeWorktreeId,activeWorkspaceExecutionHostId} = initial
+      const valid = ()=>current() && Date.now()<deadline &&
+        K.getState().activeWorktreeId===activeWorktreeId &&
+        K.getState().activeWorkspaceExecutionHostId===activeWorkspaceExecutionHostId
+      const {o:reveal,t:inventory} = await import('./open-existing-structured-session-DUHE_Ey5.js')
+      if (!valid()) return 'cancelled'
+      const target = local ? {kind:'local'} : {kind:'environment',environmentId:host}
+      const restored = await reveal({target,sessionId:session})
+      if (!valid()) return 'cancelled'
+      if (restored==='gone') return 'gone'
+      if (restored?.reason==='workspace-missing') return 'missing'
+      if (restored?.sessionId!==session || !restored.worktreeId) return 'failed'
+      worktree = restored.worktreeId
+      await inventory.refresh(restored,target,{current:valid})
+      if (!valid()) return 'cancelled'
+      if (!findTab(K.getState())) return 'tab-missing'
+    } else if (local) return 'tab-missing'
   }
   const selected = state=>state.activeWorktreeId===worktree &&
     (state.activeWorkspaceExecutionHostId ?? 'local')===executionHostId

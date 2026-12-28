@@ -154,7 +154,7 @@ export default function activate(orca) {
   orca.panels.handle('jump',(input,ctx)=>{
     const task = find(input)
     const dest = input.child == null ? task.jump : task.children?.[input.child]?.jump
-    if (!input.tickets && (['history','session','chat'].includes(dest?.kind) || task.host!=='local')) {
+    if (!input.tickets && (['session','chat'].includes(dest?.kind) || task.host!=='local')) {
       throw new Error('看板已更新，请按 ⌘R 重新加载 Orca 窗口')
     }
     return navigate(orca,task,input.child,undefined,(host,target)=>navigation.open(host,target,ctx.panel))

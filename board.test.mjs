@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import {dirname,join} from 'node:path'
 import {imageInfo,imageChunk,latestIllustration} from './attachments.mjs'
 import {build,summary,badge,syncReplies} from './model.mjs'
-import {collector,conversation,day} from './sources.mjs'
+import {collector,day} from './sources.mjs'
 import {initial,select,directoryFor,ownerKey,searchDirectory} from './panel/filter.js'
 import {navigate,pairedNavigation,replyHandler,showBoard} from './actions.mjs'
 import {findPython,installationKey} from './rail/lifecycle.mjs'
@@ -255,24 +255,15 @@ test('所有卡片都有跳转入口，隐藏看板工作区与无会话事项�
   assert.ok(summary(result,{}).rows.every(row=>row.jump))
 })
 
-test('已关闭的项目会话按原主机与会话 ID 回看消息，拒绝串话和工具事件',async()=>{
+test('已关闭的项目会话按原主机与会话 ID 直达原标签页，无需读取记录',async()=>{
   const session = '12345678-abcd-abcd-abcd-123456789abc'
   const old = {id:'local/agent/'+session,host:'local',lane:'done',at:now,
     source:'project',owner:'checkout',title:'已关闭的任务'}
   const result = build({data:[data],problems:[]},now+day+1,{[old.id]:old})
   const row = result.rows.find(r=>r.id===old.id)
-  assert.deepEqual(row.jump,{kind:'history',session})
-  const record = await navigate(null,row,null,async(host,args)=>{
-    assert.equal(host,'local')
-    assert.deepEqual(args,['agent','read','orca_session_id:'+session,'--limit','100'])
-    return {orcaSessionId:session,entries:[
-      {kind:'message',role:'user',text:'问题'},
-      {kind:'tool',role:'assistant',text:'工具'},
-      {kind:'message',role:'assistant',text:'结果'}
-    ]}
-  })
-  assert.deepEqual(record.messages,[{role:'user',text:'问题'},{role:'assistant',text:'结果'}])
-  await assert.rejects(conversation('local',session,async()=>({orcaSessionId:'other'})),/不匹配/)
+  assert.deepEqual(row.jump,{kind:'session',session})
+  const opened = await navigate(null,row,null,assert.fail,(host,dest)=>[host,dest])
+  assert.deepEqual(opened,['local',{kind:'session',session}])
 })
 
 test('缺少会话 ID 的跨天摘要按所属工作区补出跳转目标',()=>{

@@ -61,9 +61,12 @@ test('详情过期后仍按最新目标跳转，旧回复和关联任务保持�
   assert.equal($('jump').hidden,false)
   assert.equal($('jump').textContent,'配对主机 · 原会话 ↗')
 
-  row.jump = {kind:'history',session:'a'}
+  row.jump = {kind:'session',session:'a'}
   await events.get('updated')()
-  assert.equal($('jump').textContent,'配对主机 · 查看会话记录')
+  assert.equal($('jump').textContent,'配对主机 · 原会话 ↗')
+  assert.equal(document.getElementById('conversation'),null)
+  await $('jump').onclick()
+  assert.equal(jumps.length,2)
   row.jump = null
   await events.get('updated')()
   assert.equal($('jump').hidden,true)

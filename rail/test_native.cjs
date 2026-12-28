@@ -78,7 +78,9 @@ async function testNavigation(pluginKey) {
       return {primaryTabId:null}
     }
   }
-  const [receive,poll] = vm.runInNewContext(bridgeSource+'\n;[navigateBoardTask,syncBoardReads]',bindings)
+  const [receive,poll] = vm.runInNewContext(bridgeSource.replace(
+    "import('./open-existing-structured-session-DUHE_Ey5.js')","restoreModule"
+  )+'\n;[navigateBoardTask,syncBoardReads]',bindings)
   let exchange,claim
   const panel = {id:'caller',surface:'editor'}
   let notify = true
@@ -146,6 +148,36 @@ async function testNavigation(pluginKey) {
   tabs.push(wanted)
   await jump()
   assert.equal(state.active,wanted)
+  const calls = []
+  bindings.restoreModule = {
+    o:async ({sessionId,target})=>{
+      calls.push([sessionId,target.environmentId ?? target.kind])
+      if (sessionId==='gone') return 'gone'
+      if (sessionId==='moved') state.activeWorktreeId='elsewhere'
+      return {sessionId:sessionId==='wrong'?'other':sessionId,worktreeId:worktree}
+    },
+    t:{refresh:async ({sessionId},target)=>{
+      tabs.push({...wanted,id:target.kind+'-'+sessionId,entityId:sessionId,
+        executionHostId:target.kind==='local'?'local':'runtime:'+target.environmentId})
+    }}
+  }
+  for (const owner of ['local',host]) {
+    task.host = owner
+    task.jump = {kind:'session',session:'archived'}
+    assert.match(await jump(),/原会话/)
+    assert.equal(state.active.entityId,'archived')
+    assert.equal(state.active.executionHostId,owner==='local'?'local':'runtime:'+host)
+    await jump()
+  }
+  assert.deepEqual(calls,[['archived','local'],['archived',host]])
+  task.jump.session='wrong'
+  await assert.rejects(jump(),/未能选中/)
+  task.jump.session='gone'
+  await assert.rejects(jump(),/无法恢复/)
+  task.jump.session='moved'
+  await assert.rejects(jump(),/停止跳转/)
+  assert.equal(state.activeWorktreeId,'elsewhere')
+  assert.equal(state.active.entityId,'archived')
   console.log('Paired navigation: delayed tab, sibling, wrong host and cancellation passed')
 }
 
