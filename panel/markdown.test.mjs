@@ -193,3 +193,33 @@ test('异步原生结果不会覆盖新任务，等待和渲染失败时保留 M
   delete window.orca
   delete globalThis.CSSStyleSheet
 })
+
+test('任务描述中原生和兜底表格均随正文宽度换行，长键名不撑宽侧栏',t=>{
+  const style = document.createElement('style')
+  style.textContent = readFileSync(new URL('./board.css',import.meta.url),'utf8')
+  const drawer = document.createElement('aside')
+  drawer.id = 'drawer'
+  drawer.innerHTML = '<div class="sheet"><details open><div id="description"></div></details></div>'
+  document.head.append(style)
+  document.body.append(drawer)
+  t.after(()=>{drawer.remove();style.remove()})
+  const host = drawer.querySelector('#description')
+  const key = 'long_key_'.repeat(12)
+  const source = '完成。\n\n**改动内容**\n\n|项|内容|\n|---|---|\n|key|`'+key+'`|'
+  const docs = detailDocuments(node=>{
+    node.innerHTML = `<div class="native-chat-markdown">
+      <p>完成。</p><p data-bold-line><strong>改动内容</strong></p>
+      <div><table><tbody><tr><td>key</td><td><code>${key}</code></td></tr></tbody></table></div>
+    </div>`
+  })
+  for (const renderer of [detailDocuments(),docs]) {
+    renderer.show(host,source)
+    const computed = selector=>window.getComputedStyle(host.querySelector(selector))
+    assert.equal(computed('table').width,'100%')
+    assert.equal(computed('td').overflowWrap,'anywhere')
+    assert.equal(computed('code').whiteSpace,'normal')
+    assert.equal(computed('code').overflowWrap,'anywhere')
+    assert.equal(computed('[data-bold-line]').fontSize,'1.07143em')
+    renderer.clear()
+  }
+})

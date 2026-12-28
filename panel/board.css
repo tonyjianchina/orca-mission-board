@@ -203,7 +203,7 @@ kbd {font-family:inherit;font-size:11px;font-weight:500;color:var(--sub);backgro
   --pad:clamp(14px,1.65vw,24px);
   --link:color-mix(in srgb,var(--blue) 74%,var(--fg));
   position:absolute;inset:0 0 0 auto;z-index:3;
-  width:clamp(336px,27vw,466px);background:var(--bg);color:var(--fg);
+  width:clamp(416px,38vw,620px);background:var(--bg);color:var(--fg);
   border-left:1px solid var(--line);
   display:flex;flex-direction:column;overflow:hidden;overflow-wrap:anywhere
 }
@@ -295,10 +295,10 @@ kbd {font-family:inherit;font-size:11px;font-weight:500;color:var(--sub);backgro
 textarea {display:block;width:100%;margin:7px 0;padding:8px 10px;resize:vertical;background:var(--bg);line-height:1.6;min-height:55px}
 #send {padding:5px 15px}
 /* Section cards: header and body read as one block (task description, criteria). */
-#drawer>.sheet>details {margin-top:16px;border:1px solid var(--line);border-radius:12px;
+#drawer>.sheet>details {margin:16px -8px 0;border:1px solid var(--hair);border-radius:10px;
   background:var(--bg);overflow:hidden}
-#drawer>.sheet>details>summary {display:flex;align-items:center;gap:8px;padding:10px 12px;
-  font-size:13px;font-weight:650;color:var(--fg);letter-spacing:.01em;cursor:pointer;user-select:none}
+#drawer>.sheet>details>summary {display:flex;align-items:center;gap:8px;padding:9px 12px;
+  font-size:13px;font-weight:600;color:var(--sub);cursor:pointer;user-select:none}
 #drawer>.sheet>details>summary::-webkit-details-marker {display:none}
 #drawer>.sheet>details>summary .chev {display:grid;place-items:center;width:18px;height:18px;
   border-radius:50%;color:var(--sub);background:color-mix(in srgb,var(--fg) 6%,var(--bg));
@@ -307,17 +307,13 @@ textarea {display:block;width:100%;margin:7px 0;padding:8px 10px;resize:vertical
 #drawer>.sheet>details[open]>summary .chev {transform:rotate(90deg)}
 #drawer>.sheet>details>summary:hover .chev {background:var(--selection);color:var(--blue)}
 #drawer>.sheet>details>summary:focus-visible {outline:2px solid var(--blue);outline-offset:-2px;border-radius:12px}
-#drawer>.sheet>details>div {border-top:1px solid var(--hair);padding:12px 14px 14px;
-  background:var(--canvas)}
-#drawer>.sheet>details>div.markdown :not(pre)>code {background:var(--bg)}
-#drawer>.sheet>details>div .markdown-table th {background:var(--bg)}
+#drawer>.sheet>details>div {border-top:1px solid var(--hair);padding:12px;background:var(--bg)}
 /* Restore Markdown markers: the native card stylesheet ships without list styles. */
 #drawer .markdown :is(ul,ol) {list-style-type:revert;list-style-position:revert}
 /* Native cards rely on their own utilities; set the markers explicitly too. */
 #drawer :is(.bot-native,.chat-document) .native-chat-markdown ul {list-style-type:disc}
 #drawer :is(.bot-native,.chat-document) .native-chat-markdown ol {list-style-type:decimal}
 #drawer :is(.bot-native,.chat-document) .native-chat-markdown :is(ul,ol) {list-style-position:outside}
-#drawer .markdown th {background:var(--bg)}
 #drawer #context details {padding:0}
 #children:not(:empty) {border-top:1px solid var(--hair);padding-top:14px}
 #children h3 {margin:0;font-size:12.5px;color:var(--sub)}
@@ -452,7 +448,7 @@ body:has(#sidebarGrip.dragging) {user-select:none;cursor:col-resize}
   #board {--gutter:10px}
 }
 @media(min-width:556px) and (max-width:899px) {
-  #drawer {width:min(49%,380px)}
+  #drawer {width:min(60%,416px)}
 }
 @media(max-width:960px),(max-height:760px) {
   .branch .entry {padding-block:4px}
@@ -496,7 +492,7 @@ body:has(#sidebarGrip.dragging) {user-select:none;cursor:col-resize}
   #allTasks .icon {display:none}
   #directory {padding-inline:10px}
   #foldAll {padding:5px 3px;font-size:11.5px}
-  #drawer {position:fixed;width:min(360px,calc(100% - 32px))}
+  #drawer {position:fixed;width:min(416px,calc(100% - 32px))}
 }
 #toast {z-index:4;pointer-events:none;overflow-wrap:anywhere}
 @media(max-width:365px) {
@@ -620,7 +616,7 @@ body:has(#sidebarGrip.dragging) {user-select:none;cursor:col-resize}
   white-space:normal;user-select:text;overflow-wrap:anywhere;
   font-family:var(--chat-font-family,-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif);
   font-size:var(--chat-font-size,13px);line-height:var(--chat-prose-line-height,20px);
-  color:var(--chat-foreground,color-mix(in srgb,var(--fg) 88%,var(--canvas)))
+  color:var(--chat-foreground,color-mix(in srgb,var(--fg) 88%,var(--bg)))
 }
 .markdown :is(p,ul,ol) {margin:10px 0}
 .markdown :is(ul,ol) {padding-inline-start:20px;list-style-type:disc}
@@ -639,17 +635,25 @@ body:has(#sidebarGrip.dragging) {user-select:none;cursor:col-resize}
 .markdown :is(pre,code) {font-family:var(--chat-code-font-family,ui-monospace,SFMono-Regular,Menlo,monospace)}
 .markdown :not(pre)>code {
   background:var(--chat-inline-code-fill,color-mix(in srgb,var(--fg) 6%,transparent));
-  box-shadow:inset 0 0 0 1px var(--chat-inline-code-border,color-mix(in srgb,var(--fg) 9%,transparent));
+  box-shadow:inset 0 0 0 1px var(--chat-inline-code-border,transparent);
   border-radius:4px;padding:1px 4px;box-decoration-break:clone;
   color:var(--chat-inline-code-foreground,inherit);font-size:var(--chat-inline-code-size,.9em);line-height:1
 }
 .markdown pre {margin:12px 0;overflow:auto;white-space:pre;padding:12px;
   background:var(--chat-code-surface,var(--bg));border:1px solid var(--hair);border-radius:8px;
   font-size:var(--chat-code-font-size,12px);line-height:1.33333}
-.markdown-table {max-width:100%;overflow-x:auto;margin:12px 0;border-radius:6px}
-.markdown-table table {border-collapse:collapse;width:max-content;min-width:100%;font-size:.928571em}
-.markdown-table :is(th,td) {min-width:72px;border:1px solid var(--line);padding:6px 8px;text-align:start;vertical-align:top}
-.markdown-table th {background:var(--bg);font-weight:600}
+/* Keep the same column widths while the native renderer starts. Only
+   tables with too many columns should scroll within their own wrapper. */
+.markdown-table {max-width:100%;overflow-x:auto;margin:12px 0;border-radius:6px;
+  border:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
+.markdown-table table {border-collapse:collapse;font-size:.928571em}
+.markdown-table :is(th,td) {min-width:72px;border:1px solid color-mix(in srgb,var(--line) 50%,transparent);
+  padding:6px 8px;text-align:start;vertical-align:top}
+.markdown-table th {background:color-mix(in srgb,var(--muted) 60%,transparent);font-weight:600}
+.markdown-table table,.chat-document .native-chat-markdown table {width:100%}
+.markdown-table :is(th,td),.chat-document .native-chat-markdown :is(th,td) {overflow-wrap:anywhere}
+.markdown-table :not(pre)>code,.chat-document .native-chat-markdown :is(th,td) code:not(pre>code) {white-space:normal;overflow-wrap:anywhere}
+.markdown>[data-bold-line],.chat-document .native-chat-markdown>[data-bold-line] {font-size:1.07143em}
 .markdown>[data-bold-line]:where(:not(:first-child,:last-child)) {margin-top:20px}
 .markdown>:is(h1,h2,h3,h4,h5,h6,[data-bold-line])+:is(h1,h2,h3,h4,h5,h6,[data-bold-line],div,pre,blockquote,hr) {margin-top:10px}
 .markdown :is(p,ul,ol,blockquote,pre,hr,div,h1,h2,h3,h4,h5,h6):first-child {margin-top:0}
@@ -661,12 +665,12 @@ body:has(#sidebarGrip.dragging) {user-select:none;cursor:col-resize}
   --spacing:4px;--radius:8px;--radius-md:6px;--leading-tight:1.25;
   --text-sm:var(--chat-font-size,13px);--text-sm--line-height:var(--chat-prose-line-height,20px);
   --font-weight-semibold:600;--tw-border-style:solid;--tw-space-y-reverse:0;
-  --foreground:var(--fg);--border:var(--line);--muted:var(--bg);--muted-foreground:var(--sub);
-  --chat-foreground:color-mix(in srgb,var(--fg) 88%,var(--canvas));
+  --foreground:var(--fg);--border:var(--line);--muted-foreground:var(--sub);
+  --chat-foreground:color-mix(in srgb,var(--fg) 88%,var(--bg));
   --chat-foreground-strong:var(--fg);--chat-link:var(--link);--primary:var(--link);
   --chat-code-border:var(--hair);--chat-code-surface:var(--bg);--chat-code-foreground:var(--fg);
   --chat-inline-code-fill:color-mix(in srgb,var(--fg) 6%,transparent);
-  --chat-inline-code-border:color-mix(in srgb,var(--fg) 9%,transparent);
+  --chat-inline-code-border:transparent;
   --font-mono:var(--chat-code-font-family,ui-monospace,SFMono-Regular,Menlo,monospace);
   font:var(--text-sm)/var(--text-sm--line-height) var(--chat-font-family,-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif);
   color:var(--chat-foreground);white-space:normal;overflow-wrap:anywhere;user-select:text;min-width:0
@@ -680,8 +684,8 @@ body:has(#sidebarGrip.dragging) {user-select:none;cursor:col-resize}
 
 /* Native chat's isolated frame has no desktop theme sheet. */
 .chat-document {
-  --background:var(--canvas);--secondary:var(--bg);--accent:var(--hover);
-  --chart-2:var(--blue);--destructive:#df5252;--chat-canvas:var(--canvas);
+  --background:var(--bg);--secondary:var(--bg);--accent:var(--hover);
+  --chart-2:var(--blue);--destructive:#df5252;--chat-canvas:var(--bg);
   --text-xs:12px;--text-xs--line-height:16px;--text-chat-code:12px;--text-chat-code--line-height:16px;
   --radius-lg:8px;--chat-foreground-faint:var(--sub);--color-chat-code-border:var(--line);
   --color-chat-code-surface:var(--bg);--color-chat-code-foreground:var(--fg);
