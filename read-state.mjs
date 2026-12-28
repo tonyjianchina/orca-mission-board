@@ -80,7 +80,7 @@ export function completionState(board, previous, changes = []) {
     if (seen[id]===at) delete inbox[id]
     else {
       delete seen[id]
-      inbox[id] = {id,host,lane,at,title:title.slice(0,240),source,owner:owner || '',
+      inbox[id] = {id,host,lane,at,title,source,owner:owner || '',
         note:note?.slice(0,500) || '',number:number ?? null}
     }
   }

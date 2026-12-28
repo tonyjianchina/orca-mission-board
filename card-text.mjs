@@ -1,4 +1,4 @@
-// Only small, plain-text excerpts go into snapshot. Keep chat bodies and logs out of search too.
+// Filter message excerpts separately from Orca tab titles.
 const excluded = [
   /密码|口令|验证码|密钥|机密|私密|隐私|身份证|护照|卡号|手机号|住址|私钥|密文|凭据|原话|聊天记录|收件人/,
   /病历|诊断书|银行卡|银行账户|工资|薪资|持仓|账号[:：]|联系方式|电话[:：]|邮箱[:：]|住在|家庭地址|保密|仅供内部|勿公开|敏感信息|私信内容/,
@@ -77,15 +77,11 @@ export function itemText(item,lane,owner) {
   return {title,context,note:distinct(note,title,context,owner)}
 }
 
-export function agentText(agent,owner,chat,session) {
-  const subject = specificTitle(agent.title,owner,agent.workspace,agent.agent) ||
-    specificTitle(chat?.title,owner,agent.workspace,agent.agent)
-  const excerptedRequest = distinct(chat?.subject || '',subject,owner)
-  const request = excerptedRequest ? '近期请求 · ' + excerptedRequest : ''
-  const update = distinct(progress(agent.lastAssistantMessage),subject,excerptedRequest,owner)
-  const fallback = agent.kind==='chat' ? '会话' : '终端'
-  const ref = session?.match(/^[a-f0-9]{6}/i)?.[0]
-  const title = subject || request || update || specificTitle(agent.workspace,owner) ||
-    [agent.agent,fallback,ref].filter(Boolean).join(' ')
-  return {title,context:subject ? request : '',note:distinct(update,title)}
+export function agentText(agent,owner,chat) {
+  // Orca supplies the tab title. Missing titles stay empty, even when a preview exists.
+  const title = agent.title ?? ''
+  const subject = distinct(chat?.subject || '',title,owner)
+  const context = subject ? '近期请求 · ' + subject : ''
+  const note = distinct(progress(agent.lastAssistantMessage),title,subject,owner)
+  return {title,context,note}
 }

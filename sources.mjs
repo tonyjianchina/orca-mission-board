@@ -69,8 +69,7 @@ function required(response, field) {
   return response[field]
 }
 
-// Optional fallback for anonymous Bot sessions only. Keep chat bodies out of the
-// collector cache. A missing chat list should not disable actions on other rows.
+// Recent requests only supply context for anonymous Bot sessions.
 async function chatSubjects(query,bots,agents,items,workers) {
   const botIds = new Map(bots.map(bot=>[bot.name,bot.id]))
   const linked = new Set(items.filter(i=>i.status!=='done').map(i=>i.chat?.id))
@@ -93,7 +92,7 @@ async function chatSubjects(query,bots,agents,items,workers) {
     try {
       const chats = required(await query('bot','chats','--bot',botId),'chats')
       return chats.filter(c=>!c.closed && sessions.has(c.id)).map(c=>({
-        id:c.id, botId, title:specificTitle(c.title),
+        id:c.id, botId,
         subject:Math.abs(c.lastActivityAt-sessions.get(c.id)) < 60000 ? requestSubject(c.lastAsked) : ''
       }))
     } catch {

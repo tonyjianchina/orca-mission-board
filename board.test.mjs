@@ -230,6 +230,25 @@ test('跳转仅使用工作进程解析的会话和工作区，独立主机路�
   assert.deepEqual(calls[1],['workspace.open',{workspaceId:'identity:one'}])
 })
 
+test('配对主机工作区在本机窗口打开，由本机 workspace.open 解析',async()=>{
+  const calls = []
+  const orca = {host:{call:async (...args)=>{calls.push(args);return {opened:true}}}}
+  const message = await navigate(orca,{host:'peer',jump:{kind:'remote',id:'repo::/Users/x/项目'}},null,
+    async (...args)=>{throw new Error('走 CLI 只会打开到配对主机窗口: '+args)})
+  assert.equal(calls.length,1)
+  assert.deepEqual(calls[0],['workspace.open',{workspaceId:'repo::/Users/x/项目'}])
+  assert.match(message,/本机/)
+  calls.length = 0
+  const child = await navigate(orca,{host:'peer',children:[{jump:{kind:'remote',id:'repo::/b'}}]},0,async (...args)=>{
+    throw new Error('走 CLI 只会打开到配对主机窗口: '+args)
+  })
+  assert.deepEqual(calls,[['workspace.open',{workspaceId:'repo::/b'}]])
+  assert.equal(child,message)
+  await assert.rejects(
+    ()=>navigate({host:{call:async()=>({opened:false})}},{host:'peer',jump:{kind:'remote',id:'repo::/b'}},null,async()=>{}),
+    /工作区未打开/)
+})
+
 test('重复打开复用同一文件，只隐藏精确匹配的本机看板文件夹',async t=>{
   const root = await realpath(await mkdtemp(join(tmpdir(),'board-editor-')))
   t.after(()=>rm(root,{recursive:true,force:true}))

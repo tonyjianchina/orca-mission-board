@@ -47,8 +47,11 @@ export async function navigate(orca, task, child, run = cli) {
     return task.host === 'local' ? '已请求打开会话' : '已向配对主机请求打开会话'
   }
   if (dest.kind === 'remote') {
-    await run(task.host,['worktree','activate','--worktree','id:' + dest.id])
-    return '已向配对主机请求打开工作区'
+    // `--environment` only opens on a paired host's own window. The local
+    // workspace.open adds remote runtimes' worktrees to this window, like the sidebar.
+    const result = await orca.host.call('workspace.open',{workspaceId:dest.id})
+    if (!result.opened) throw new Error('工作区未打开')
+    return '已在本机打开配对主机的工作区'
   }
   throw new Error('无法打开此目标')
 }
