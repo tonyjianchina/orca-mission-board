@@ -58,35 +58,40 @@ export function pairedNavigation(orca) {
     const reference = target.session
       ? createHash('sha256').update(target.session).digest('hex').slice(0,12) : 'workspace'
     console.info('看板会话跳转',reference,result)
-    results.set(token,{result,target})
+    results.set(token,{result,session:!!target.session})
     setTimeout(()=>results.delete(token),30000).unref()
   }
-  function pulse(focused) {
-    if (!lastPulse) console.info('看板跳转接口已连接')
+  function pulse() {
+    if (!lastPulse) console.info('看板跳转接口已连接 · 按面板定位')
     lastPulse = Date.now()
-    if (pending && !pending.claimed && focused) return pending.token
+    if (pending && !pending.claimed) return pending.token
     return null
   }
+  // Orca assigns a public panel ID per renderer and contribution. A status
+  // update reaches every window, but only the originating frame can claim it.
+  orca.panels.handle('claimNavigation',(input,ctx)=>{
+    if (!pending || pending.claimed || input?.token!==pending.token ||
+        ctx.panel.id!==pending.panelId) return null
+    pending.claimed = true
+    clearTimeout(pending.timer)
+    pending.timer = setTimeout(()=>finish('timeout'),18000)
+    return pending.target
+  })
   orca.commands.register('navigatePaired',input=>{
-    if (!pending || input?.token!==pending.token) return null
-    if (!pending.claimed) {
-      if (input.result!==undefined) return null
-      pending.claimed = true
-      clearTimeout(pending.timer)
-      pending.timer = setTimeout(()=>finish('timeout'),18000)
-      return pending.target
+    if (pending?.claimed && input?.token===pending.token && typeof input.result==='string') {
+      finish(input.result)
     }
-    if (typeof input.result==='string') finish(input.result)
     return null
   })
-  function open(host,dest) {
+  function open(host,dest,panel) {
     if (pending) throw new Error('正在打开会话，请稍候')
-    const token = randomUUID()
-    const target = {host,worktree:dest.id,session:dest.session}
+    if (!panel?.id) throw new Error('无法识别来源窗口，请重新打开看板')
+    const token = panel.surface+':'+randomUUID()
+    const target = {host,worktree:dest.id,session:dest.session ?? null}
     const timer = setTimeout(()=>{
       if (pending?.token===token) finish(lastPulse> Date.now()-8000 ? 'unclaimed' : 'unavailable')
     },6500)
-    pending = {token,target,timer}
+    pending = {token,target,timer,panelId:panel.id}
     // The periodic read sync also carries an unclaimed ticket, so a missed
     // status notification or transient focus change cannot drop the click.
     orca.host.call('statusBar.update',{id:'navigation',visible:false,text:token})
@@ -98,16 +103,14 @@ export function pairedNavigation(orca) {
     const settled = results.get(token)
     if (!settled) throw new Error('跳转请求已过期，请重试')
     results.delete(token)
-    const {result,target} = settled
-    if (result==='opened') return target.session ? '已在本机打开原会话' : '已打开工作区'
+    const {result,session} = settled
+    if (result==='opened') return session ? '已在本机打开原会话' : '已打开工作区'
     if (result==='cancelled') throw new Error('窗口或工作区已切换，已停止跳转')
-    if (target.session) {
-      const reason = result==='unavailable'
-        ? '窗口尚未连接跳转接口，请按 ⌘R 重载 Orca 后重试。当前显示会话记录。'
-        : '未能选中原标签页，当前显示会话记录。'
-      return history(target.host,target.session,reason)
-    }
-    if (result==='missing') throw new Error('当前窗口找不到配对工作区，请检查侧栏中的主机连接')
+    if (result==='unavailable') throw new Error('请按 ⌘R 重新加载 Orca 窗口，启用原会话跳转')
+    if (result==='unclaimed') throw new Error('来源窗口未接收跳转请求，请重新打开看板')
+    if (result==='missing') throw new Error('当前窗口找不到对应工作区，请检查侧栏中的主机连接')
+    if (result==='tab-missing' || result==='timeout') throw new Error('当前窗口未找到原会话标签页')
+    if (session) throw new Error('未能选中原会话标签页')
     throw new Error('当前窗口未能打开工作区，请检查看板活动栏')
   }
   return {open,pulse,result,connected:()=>lastPulse>0}
@@ -117,7 +120,7 @@ export async function navigate(orca, task, child, run = cli, openPaired) {
   const dest = child == null ? task.jump : task.children?.[child]?.jump
   if (!dest) throw new Error('没有可用的跳转目标')
   if (dest.kind==='history') return history(task.host,dest.session,'原标签页已关闭，当前显示会话记录。',run)
-  if (dest.kind==='session') return openPaired(task.host,dest)
+  if (dest.kind==='session' || (dest.kind==='chat' && dest.id)) return openPaired(task.host,dest)
   if (task.host!=='local' && (['worktree','remote'].includes(dest.kind) ||
       (dest.kind==='workspace' && dest.id.startsWith('folder:')))) {
     return openPaired(task.host,dest)

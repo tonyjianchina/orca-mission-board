@@ -65,7 +65,7 @@ async function testNavigation(pluginKey) {
   }
   const focused = []
   const bindings = {
-    document:{hasFocus:()=>true},K:{getState:()=>state},no:(_,tab)=>tab.executionHostId,
+    document:{hasFocus:()=>false,visibilityState:'visible'},K:{getState:()=>state},no:(_,tab)=>tab.executionHostId,
     Gi:id=>focused.push(id),setTimeout,
     Eh(id,options) {
       if (options.executionHostId==='local') assert.equal(options.runtimeEnvironmentId,null)
@@ -79,22 +79,39 @@ async function testNavigation(pluginKey) {
     }
   }
   const [receive,poll] = vm.runInNewContext(bridgeSource+'\n;[navigateBoardTask,syncBoardReads]',bindings)
-  let exchange
+  let exchange,claim
+  const panel = {id:'caller',surface:'editor'}
   let notify = true
-  const plugins = {invokeCommand:({commandId,args})=>commandId==='syncRead'
-    ? {acknowledge:[],token:navigation.pulse(args.focused)}
-    : exchange(args)}
+  const plugins = {
+    readCustomEditorEntry:async()=>({sessionToken:'caller'}),
+    readPanelEntry:async()=>({sessionToken:'caller'}),
+    panelAction:async({sessionToken,action,params})=>{
+      assert.equal(action,'plugin.request')
+      assert.equal(params.name,'claimNavigation')
+      const output = claim(params.input,{panel:{...panel,id:sessionToken}})
+      return {ok:true,value:{output}}
+    },
+    invokeCommand:({commandId,args})=>commandId==='syncRead'
+      ? {acknowledge:[],token:navigation.pulse()}
+      : exchange(args)
+  }
   const orca = {
+    panels:{handle:(_,handler)=>{claim=handler}},
     commands:{register:(_,handler)=>{exchange=handler}},
     host:{call:async (name,input)=>{
       assert.equal(name,'statusBar.update')
-      if (notify) await receive(plugins,pluginKey,input.text,()=>true)
+      const other = {...plugins,readCustomEditorEntry:async()=>({sessionToken:'other'})}
+      if (notify) {
+        await receive(other,pluginKey,input.text,()=>true)
+        assert.equal(navigation.pulse(),input.text)
+        await receive(plugins,pluginKey,input.text,()=>true)
+      }
     }}
   }
   const navigation = pairedNavigation(orca)
   const task = {host,jump:{kind:'session',id:worktree,session:'second'}}
   const jump = async ()=>{
-    const {ticket} = await navigate(orca,task,null,assert.fail,navigation.open)
+    const {ticket} = await navigate(orca,task,null,assert.fail,(host,dest)=>navigation.open(host,dest,panel))
     for (let i=0;i<100;i++) {
       const result = await navigation.result(ticket)
       if (!result.ticket) return result
@@ -115,12 +132,20 @@ async function testNavigation(pluginKey) {
   await assert.rejects(cancelled,/停止跳转/)
   assert.deepEqual(focused,['tab-2','tab-2'])
   task.host = 'local'
+  panel.surface = 'panel'
   notify = false
   state.agentStatusByPaneKey = new Map()
   const local = jump()
   await poll(bindings.K,plugins,pluginKey,()=>true)
   assert.match(await local,/原会话/)
   assert.equal(state.active.id,'local')
+  notify = true
+  panel.surface = 'editor'
+  task.host = host
+  task.jump = {kind:'chat',bot:'bot',session:'second',id:'folder:host-key'}
+  tabs.push(wanted)
+  await jump()
+  assert.equal(state.active,wanted)
   console.log('Paired navigation: delayed tab, sibling, wrong host and cancellation passed')
 }
 

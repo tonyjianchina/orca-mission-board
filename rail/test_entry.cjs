@@ -49,12 +49,21 @@ async function test(slots,menu,pluginKey) {
       notify=fn
       return ()=>{notify=null}
     },
+    async readCustomEditorEntry({editorId}) {
+      assert.equal(editorId,'wide')
+      return {sessionToken:'wide'}
+    },
+    async readPanelEntry({panelId}) {
+      assert.equal(panelId,'board')
+      return {sessionToken:'board'}
+    },
+    async panelAction({sessionToken,params}) {
+      assert.equal(params.name,'claimNavigation')
+      tokens.push([sessionToken,params.input.token])
+      return {ok:true,value:{output:null}}
+    },
     async invokeCommand(command) {
       assert.equal(command.pluginKey,pluginKey)
-      if (command.commandId==='navigatePaired') {
-        tokens.push(command.args.token)
-        return null
-      }
       if (command.commandId==='syncRead') {
         syncCount++
         assert.equal(command.args.turns.length,0)
@@ -124,14 +133,14 @@ async function test(slots,menu,pluginKey) {
     assert.equal(syncCount,3)
     if (hook.includes('navigateBoardTask')) {
       const signal = state(1,true,3)
-      signal[pluginKey].navigation = {visible:false,text:'background'}
+      signal[pluginKey].navigation = {visible:false,text:'editor:first'}
       await act(async()=>notify(signal))
       focused = true
       await act(async()=>notify(signal))
-      signal[pluginKey].navigation.text = 'fresh'
+      signal[pluginKey].navigation.text = 'panel:fresh'
       await act(async()=>notify(signal))
       await act(async()=>notify(signal))
-      assert.deepEqual(tokens,['fresh'])
+      assert.deepEqual(tokens,[['wide','editor:first'],['board','panel:fresh']])
     }
     await act(async()=>tile().props.onClick())
     assert.equal(calls[1][3],pluginKey)

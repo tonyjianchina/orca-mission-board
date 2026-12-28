@@ -166,7 +166,7 @@ function hostRows(source, now, retained) {
     const chat = isBot && chats.get(session)
     const text = agentText(a,owner,chat?.botId===botIds.get(a.workspace) ? chat : null)
     let jump = isBot && session && a.kind === 'chat'
-      ? {kind:'chat',bot:botIds.get(a.workspace),session}
+      ? {kind:'chat',bot:botIds.get(a.workspace),session,id:a.worktreeId}
       : space?.jump || (a.worktreeId
         ? (a.worktreeId.startsWith('folder:') ? {kind:'workspace',id:a.worktreeId} : {kind:'worktree',id:a.worktreeId})
         : null)
@@ -177,6 +177,9 @@ function hostRows(source, now, retained) {
     }
     const native = lane==='done' ? nativeTurn(host,a,session) : undefined
     if (parent && (parent.lane !== 'done' || lane === 'done')) {
+      if (session===parent.session && isBot && jump?.kind==='chat' && parent.jump?.bot===jump.bot) {
+        parent.jump = jump
+      }
       if (parent.lane==='done' && session===parent.session && a.kind==='chat') {
         parent.native = native
         // A follow-up can finish after the Bot closed the original item.

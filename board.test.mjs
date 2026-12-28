@@ -329,11 +329,27 @@ test('配对项目保留原始工作树和会话 ID，主卡与派发子任务�
   assert.deepEqual(child.jump,{kind:'session',id:'repo::/a',session:'worker'})
 })
 
-test('只有当前窗口可领取一次跳转，过期回执、并发点击和缺失工作区不会误报成功',async()=>{
-  let exchange,signal
+test('已加载的配对 Bot 对话和关联事项按原标签定位',async()=>{
+  const agents = ['thread','loose'].map(orcaSessionId=>({...remote.agents[0],
+    workspace:'测试',orcaSessionId,worktreeId:'folder:peer-bot'}))
+  const feed = {...remote,bots:[{id:'a',name:'测试'}],agents}
+  const {rows} = build({data:[feed],problems:[]},now)
+  for (const session of ['thread','loose']) {
+    const row = rows.find(r=>r.session===session)
+    assert.deepEqual(await navigate(null,row,null,assert.fail,(host,dest)=>[host,dest]),
+      ['peer',{kind:'chat',bot:'a',session,id:'folder:peer-bot'}])
+  }
+})
+
+test('只有发起跳转的面板可领取一次，过期回执、并发点击和缺失工作区不会误报成功',async()=>{
+  let exchange,signal,claim
+  const panel = {id:'window-A',surface:'editor'}
   const orca = {commands:{register(name,handler){
     assert.equal(name,'navigatePaired')
     exchange = handler
+  }},panels:{handle(name,handler){
+    assert.equal(name,'claimNavigation')
+    claim = handler
   }},host:{call:async (name,input)=>{
     assert.equal(name,'statusBar.update')
     signal = input
@@ -341,27 +357,33 @@ test('只有当前窗口可领取一次跳转，过期回执、并发点击和�
   const navigation = pairedNavigation(orca)
   const task = {host:'peer',jump:{kind:'remote',id:'repo::/a'},
     children:[{jump:{kind:'worktree',id:'repo::/b'}}]}
-  const jump = child=>navigate(orca,task,child,assert.fail,navigation.open)
+  const jump = child=>navigate(orca,task,child,assert.fail,(host,dest)=>navigation.open(host,dest,panel))
   const first = await jump()
   assert.equal(signal.visible,false)
   const token = signal.text
   assert.equal(first.ticket,token)
-  assert.equal(navigation.pulse(false),null)
-  assert.equal(navigation.pulse(true),token)
+  assert.match(token,/^editor:/)
+  assert.equal(navigation.pulse(),token)
   assert.deepEqual(await navigation.result(token),first)
-  assert.equal(exchange({token:'old'}),null)
-  assert.deepEqual(exchange({token}),{host:'peer',worktree:'repo::/a',session:undefined})
-  assert.equal(exchange({token}),null)
-  assert.equal(navigation.pulse(true),null)
+  assert.equal(claim({token:'old'},{panel}),null)
+  assert.equal(claim({token},{panel:{...panel,id:'window-B'}}),null)
+  assert.equal(exchange({token,result:'opened'}),null)
+  assert.deepEqual(claim({token},{panel}),{host:'peer',worktree:'repo::/a',session:null})
+  assert.equal(claim({token},{panel}),null)
+  assert.equal(navigation.pulse(),null)
   await assert.rejects(jump(0),/正在打开/)
   exchange({token,result:'opened'})
   assert.match(await navigation.result(token),/已打开工作区/)
   await assert.rejects(navigation.result(token),/过期/)
   const second = await jump(0)
   assert.equal(exchange({token,result:'opened'}),null)
-  assert.equal(exchange({token:signal.text}).worktree,'repo::/b')
+  assert.equal(claim({token:signal.text},{panel}).worktree,'repo::/b')
   exchange({token:signal.text,result:'missing'})
-  await assert.rejects(navigation.result(second.ticket),/找不到配对工作区/)
+  await assert.rejects(navigation.result(second.ticket),/找不到对应工作区/)
+  const third = navigation.open('peer',{id:'repo::/a',session:'chat-id'},panel)
+  assert.equal(claim({token:third.ticket},{panel}).session,'chat-id')
+  exchange({token:third.ticket,result:'tab-missing'})
+  await assert.rejects(navigation.result(third.ticket),/未找到原会话标签页/)
 })
 
 test('重复打开复用同一文件，只隐藏精确匹配的本机看板文件夹',async t=>{

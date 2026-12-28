@@ -15,9 +15,9 @@ async function syncBoardReads(store, plugins, pluginKey, current) {
     if (unread || ack >= start) turns.push([key, agent.updatedAt, start, unread])
   }
   const reply = await plugins.invokeCommand({
-    pluginKey, commandId:'syncRead', args:{turns,focused:document.hasFocus()}
+    pluginKey, commandId:'syncRead', args:{turns,panelRouting:true}
   })
-  if (reply?.token && current() && document.hasFocus()) {
+  if (reply?.token && current()) {
     void navigateBoardTask(plugins,pluginKey,reply.token,current)
   }
   const result = reply?.acknowledge ?? reply
@@ -69,15 +69,29 @@ function watchBoardReads(store, plugins, pluginKey) {
 // Orca 1.4.324 bindings in App-B2mvEcb7: Eh is the sidebar's workspace
 // activation, no resolves tab ownership and Gi requests input focus.
 async function navigateBoardTask(plugins,pluginKey,token,current) {
-  const exchange = args=>plugins.invokeCommand({pluginKey,commandId:'navigatePaired',args})
+  if (!current() || document.visibilityState==='hidden') return
+  // An isolated editor owns DOM focus. Reuse the same per-window Orca
+  // contribution binding as the click, even when the parent has no focus.
+  const origin = K.getState()
   try {
-    const target = await exchange({token})
+    const entry = token.startsWith('editor:')
+      ? await plugins.readCustomEditorEntry({pluginKey,editorId:'wide'})
+      : await plugins.readPanelEntry({pluginKey,panelId:'board'})
+    if (!current() || !entry?.sessionToken) return
+    const response = await plugins.panelAction({
+      sessionToken:entry.sessionToken,action:'plugin.request',
+      params:{name:'claimNavigation',input:{token}}
+    })
+    const target = response?.ok && response.value?.output
     if (!target) return
     let result = 'failed'
     try {
-      result = await selectBoardTask(target,()=>current() && document.hasFocus())
+      const state = K.getState()
+      if (state.activeWorktreeId!==origin.activeWorktreeId ||
+          state.activeWorkspaceExecutionHostId!==origin.activeWorkspaceExecutionHostId) result = 'cancelled'
+      else result = await selectBoardTask(target,()=>current() && document.visibilityState!=='hidden')
     } finally {
-      await exchange({token,result})
+      await plugins.invokeCommand({pluginKey,commandId:'navigatePaired',args:{token,result}})
     }
   } catch {
     // The worker may have been replaced while the workspace was loading.
@@ -88,17 +102,26 @@ async function selectBoardTask({host,worktree,session},current) {
   if (!current()) return 'cancelled'
   const local = host==='local'
   const executionHostId = local ? 'local' : 'runtime:'+encodeURIComponent(host)
+  const matches = (state,item)=>item.contentType==='agent-session' &&
+    item.entityId===session && no(state,item)===executionHostId
   const findTab = state=>state.unifiedTabsByWorktree[worktree]?.find(item=>
-    item.worktreeId===worktree && item.contentType==='agent-session' &&
-    item.entityId===session && no(state,item)===executionHostId)
-  if (local && session && !findTab(K.getState())) return 'missing'
-  const opened = Eh(worktree,{
-    executionHostId,runtimeEnvironmentId:local ? null : host,navigationIntent:'user-open',
-    providesInitialSurface:!!session
-  })
-  if (!opened) return 'missing'
+    item.worktreeId===worktree && matches(state,item))
+  const initial = K.getState()
+  if (session && !findTab(initial)) {
+    // A paired runtime can expose a different workspace key in this window.
+    const loaded = Object.values(initial.unifiedTabsByWorktree).flat().filter(item=>matches(initial,item))
+    if (loaded.length===1) worktree = loaded[0].worktreeId
+    else if (local) return 'tab-missing'
+  }
   const selected = state=>state.activeWorktreeId===worktree &&
     (state.activeWorkspaceExecutionHostId ?? 'local')===executionHostId
+  if (!selected(initial) || initial.activeView!=='terminal') {
+    const opened = Eh(worktree,{
+      executionHostId,runtimeEnvironmentId:local ? null : host,navigationIntent:'user-open',
+      providesInitialSurface:!!session
+    })
+    if (!opened) return 'missing'
+  }
   // A cold workspace receives its remote tabs asynchronously. A user who
   // moves on while that happens must never be pulled back into this tab.
   const deadline = Date.now()+16000

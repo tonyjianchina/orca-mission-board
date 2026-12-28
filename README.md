@@ -16,9 +16,9 @@ Orca 1.4 系列插件（`mission-board`），按状态查看已配对主机的 B
 
 每 30 秒读取已配对主机的 Agent、派发关系和 Bot 事项，项目目录约每分钟更新一次。使用本机 Orca CLI 和插件 SDK，按主机、事项 UID、会话和派发关联去重。工作区有对应 Agent 时只展示任务。最近完成展示 24 小时内的结果和跨天保留的未读摘要。
 
-每张卡片和关联任务都有「直达」入口。在 Orca 1.4.324 中，本机与配对主机的项目对话通过活动栏在当前窗口定位原会话。升级后按 ⌘R 加载新版活动栏。点击「原会话」后，看板按主机、工作区和会话 ID 匹配标签页，等待远程标签同步。切换窗口或工作区会取消等待。
+每张卡片和关联任务都有「直达」入口。在 Orca 1.4.324 中，升级后按 ⌘R 加载新版活动栏。点击「原会话」后，只有发起点击的看板所在窗口可以接收跳转。看板按主机、工作区和会话 ID 定位项目和已加载的 Bot 标签页，等待远程标签同步。未找到标签页时，错误会显示在看板内。
 
-已关闭的项目会话可通过「查看会话记录」读取原主机保存的最近消息。窗口未接通跳转接口或找不到标签页时，看板也会尝试显示对应会话的只读记录。记录只在点击时读取，最多取最近 100 条事件里的用户和助手文本。缺少会话 ID 的项目摘要按所属工作区定位。Bot 聊天和 Bot 主页由所属主机打开。
+已关闭的项目会话可通过「查看会话记录」读取原主机保存的最近消息。记录只在点击该入口时读取，最多取最近 100 条事件里的用户和助手文本。缺少会话 ID 的项目摘要按所属工作区定位。没有关联工作区的 Bot 聊天和 Bot 主页由所属主机打开。
 
 会话卡片、详情和未读摘要保留完整的标签页标题。Bot 主对话使用默认名称时显示「主对话」。近期请求和进展仅作补充说明。
 
@@ -51,7 +51,7 @@ Orca 1.4.324 的活动栏适配器每 5 秒以及计数变化时核对本机已�
 ### 从 GitHub 安装
 
 ```sh
-orca plugin install tonyjianchina/orca-mission-board@v1.4.8 --json
+orca plugin install tonyjianchina/orca-mission-board@v1.4.9 --json
 ```
 
 首次安装时请核对发布者、来源、可信工作进程和工作区读写权限。插件沿用原来的活动栏适配方式，会尝试修改 Orca.app 的活动栏脚本，备份与恢复方法见下文。只想使用看板时也可以通过左下角计数或命令进入。
@@ -73,7 +73,7 @@ export ORCA_BOARD_BUILD_DEPS="$(mktemp -d)"
 cp native/package*.json "$ORCA_BOARD_BUILD_DEPS/"
 npm ci --prefix "$ORCA_BOARD_BUILD_DEPS" --ignore-scripts --no-audit --no-fund
 node native/build.mjs --markdown-only
-orca plugin check .orca/releases/1.4.8 --json
+orca plugin check .orca/releases/1.4.9 --json
 ```
 
 ### 活动栏入口

@@ -109,8 +109,8 @@ export default function activate(orca) {
       if (updates.length) await publish(board,updates)
       return acknowledge
     }).then(acknowledge=>{
-      if (typeof input.focused!=='boolean') return acknowledge
-      return {acknowledge,token:navigation.pulse(input.focused)}
+      if (!input.panelRouting) return acknowledge
+      return {acknowledge,token:navigation.pulse()}
     })
   })
 
@@ -155,13 +155,13 @@ export default function activate(orca) {
     return imageInfo(await illustrationFor(row))
   })
   orca.panels.handle('image',input=>imageChunk(find(input),input))
-  orca.panels.handle('jump',input=>{
+  orca.panels.handle('jump',(input,ctx)=>{
     const task = find(input)
     const dest = input.child == null ? task.jump : task.children?.[input.child]?.jump
-    if (!input.tickets && (['history','session'].includes(dest?.kind) || task.host!=='local')) {
+    if (!input.tickets && (['history','session','chat'].includes(dest?.kind) || task.host!=='local')) {
       throw new Error('看板已更新，请按 ⌘R 重新加载 Orca 窗口')
     }
-    return navigate(orca,task,input.child,undefined,navigation.open)
+    return navigate(orca,task,input.child,undefined,(host,target)=>navigation.open(host,target,ctx.panel))
   })
   orca.panels.handle('jumpResult',input=>navigation.result(input.ticket))
   orca.panels.handle('mark',mark)
