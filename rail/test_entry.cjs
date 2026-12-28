@@ -38,6 +38,7 @@ async function test(slots,menu,pluginKey) {
     )}
   })
   const calls = []
+  const directory = path.join(path.dirname(assets),'任务看板')
   let syncCount = 0
   let notify,fail=false
   const plugins = {
@@ -55,7 +56,10 @@ async function test(slots,menu,pluginKey) {
       }
       assert.equal(command.commandId,'showBoard')
       if (fail) throw Error('isolated failure')
-      await showBoard(async (host,args)=>calls.push([host,...args]),command.pluginKey)
+      await showBoard(async (host,args)=>{
+        if (args[0]==='repo') return {repo:{path:directory,id:'board',kind:'folder',hiddenAt:1}}
+        calls.push([host,...args])
+      },command.pluginKey,directory)
     }
   }
   const nothing = ()=>null
@@ -105,7 +109,7 @@ async function test(slots,menu,pluginKey) {
   assert.equal(tree.root.findAllByType('style').length,1)
   await act(async()=>{await Promise.all([tile().props.onClick(),tile().props.onClick()])})
   assert.equal(calls.length,1)
-  assert.deepEqual(calls[0],['local','plugin','open',pluginKey,'--panel','board'])
+  assert.deepEqual(calls[0],['local','plugin','open',pluginKey,'--editor',path.join(directory,'任务看板.orcaboard')])
   if (hook.includes('syncBoardReads')) {
     pluginKey = 'another-org.mission-board'
     await act(async()=>notify(state(1,true,3)))

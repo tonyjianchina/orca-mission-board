@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdir,mkdtemp,writeFile,rm,realpath,symlink} from 'node:fs/promises'
+import {mkdir,mkdtemp,readFile,writeFile,rm,realpath,symlink} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {dirname,join} from 'node:path'
 import {imageInfo,imageChunk,latestIllustration} from './attachments.mjs'
@@ -221,15 +221,66 @@ test('等待列跨主机按开始时间升序，同一时间按最近更新排�
   assert.deepEqual(ids(filtered.groups[0].rows),['same','early','tomorrow','pending'])
 })
 
-test('跳转仅使用工作进程解析的会话、工作区、固定看板，独立主机路由',async()=>{
+test('跳转仅使用工作进程解析的会话和工作区，独立主机路由',async()=>{
   const calls = []
   const run = async (...args)=>calls.push(args)
-  await showBoard(run,'local.mission-board')
   await navigate(null,board.rows[1],null,run)
   await navigate({host:{call:async (...args)=>{calls.push(args);return {opened:true}}}},board.rows[0],0,run)
-  assert.deepEqual(calls[0],['local',['plugin','open','local.mission-board','--panel','board']])
-  assert.deepEqual(calls[1],['peer',['bot','chats','open','thread','--bot','a','--focus']])
-  assert.deepEqual(calls[2],['workspace.open',{workspaceId:'identity:one'}])
+  assert.deepEqual(calls[0],['peer',['bot','chats','open','thread','--bot','a','--focus']])
+  assert.deepEqual(calls[1],['workspace.open',{workspaceId:'identity:one'}])
+})
+
+test('重复打开复用同一文件，只隐藏精确匹配的本机看板文件夹',async t=>{
+  const root = await realpath(await mkdtemp(join(tmpdir(),'board-editor-')))
+  t.after(()=>rm(root,{recursive:true,force:true}))
+  const directory = join(root,'任务看板')
+  const file = join(directory,'任务看板.orcaboard')
+  const repo = {id:'board',kind:'folder',path:directory}
+  const calls = []
+  const run = async (host,args)=>{
+    calls.push([host,...args])
+    return {repo}
+  }
+  const open = ()=>showBoard(run,'local.mission-board',directory)
+  await open()
+  assert.deepEqual(calls,[
+    ['local','plugin','open','local.mission-board','--editor',file],
+    ['local','repo','show','--repo','path:'+directory],
+    ['local','repo','hide','--repo','id:board','--host','local']
+  ])
+  assert.equal(await readFile(file,'utf8'),await readFile(new URL('./任务看板.orcaboard',import.meta.url),'utf8'))
+  await writeFile(file,'keep')
+  repo.hiddenAt = now
+  await open()
+  assert.deepEqual(calls[3],calls[0])
+  assert.equal(await readFile(file,'utf8'),'keep')
+  delete repo.hiddenAt
+  repo.path = root
+  await open()
+  repo.path = directory
+  repo.kind = 'git'
+  await open()
+  assert.equal(calls.filter(call=>call[2]==='hide').length,1)
+  await rm(file)
+  await symlink(join(root,'other'),file)
+  await assert.rejects(open,/看板文件无效/)
+  await assert.rejects(showBoard(run,null,directory),/无法定位/)
+  assert.equal(calls.length,9)
+})
+
+test('看板的专用工作区从本机和配对主机目录排除，保留其他同名项目',async()=>{
+  const path = '/Users/test/Library/Application Support/orca/mission-board/任务看板'
+  const other = {path:'/project/任务看板',displayName:'任务看板'}
+  const run = async ()=>({hosts:[{kind:'environment',id:'peer'}],bots:[],agents:[],
+    worktrees:[{path},other],projects:[],workers:[]})
+  const collect = collector({host:{call:async()=>({workspaces:[{path},{path,hostId:'runtime:peer'},other]})}},run)
+  const feed = await collect()
+  assert.deepEqual(feed.problems,[])
+  assert.equal(feed.data.length,2)
+  for (const host of feed.data) {
+    assert.deepEqual(host.trees,[other])
+    assert.deepEqual(host.spaces,host.host.id==='local' ? [other] : [])
+  }
 })
 
 test('活动栏可从精简 PATH 启动系统 Python，跳过无效解释器和相对目录',async()=>{
@@ -243,9 +294,10 @@ test('活动栏可从精简 PATH 启动系统 Python，跳过无效解释器和�
   assert.equal(await detect('python3',':.'),null)
 })
 
-test('只有 Orca 当前安装的看板可启用活动栏，面板命令使用同一个插件键',async t=>{
+test('只有 Orca 当前安装的看板可启用活动栏，中间编辑区使用同一个插件键',async t=>{
   const plugins = await realpath(await mkdtemp(join(tmpdir(),'board-plugins-')))
   t.after(()=>rm(plugins,{recursive:true,force:true}))
+  const directory = join(plugins,'任务看板')
   const hash = 'a'.repeat(64)
   for (const key of ['local.mission-board','tonyjianchina.mission-board','other-org.mission-board','other.plugin']) {
     const parent = join(plugins,key)
@@ -264,10 +316,12 @@ test('只有 Orca 当前安装的看板可启用活动栏，面板命令使用�
       continue
     }
     assert.equal(found,key)
+    const calls = []
     await showBoard(async (host,args)=>{
-      assert.equal(host,'local')
-      assert.deepEqual(args,['plugin','open',key,'--panel','board'])
-    },found)
+      calls.push([host,...args])
+      return {repo:{path:directory,kind:'folder',id:'board',hiddenAt:now}}
+    },found,directory)
+    assert.deepEqual(calls[0],['local','plugin','open',key,'--editor',join(directory,'任务看板.orcaboard')])
     await writeFile(manifest,JSON.stringify({id:'wrong',main:'worker.mjs'}))
     assert.equal(installationKey(root,plugins),null)
   }

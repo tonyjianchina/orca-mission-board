@@ -12,6 +12,12 @@ function localName() {
 }
 const localHost = localName()
 export const day = 86400000
+export const boardDirectory = 'Library/Application Support/orca/mission-board/任务看板'
+
+// Hidden projects still appear in worktree.list, including on paired Macs.
+function isBoardWorkspace(workspace) {
+  return workspace.path?.endsWith('/'+boardDirectory)
+}
 
 // No shell, user-provided command names or caller-selected host flags.
 export function cli(host, args) {
@@ -201,8 +207,10 @@ export function collector(orca, run = cli) {
         chatSubjects(query,bots,agents,items,workers),
         scheduleTimes(query,items)
       ])
-      const sdk = spaces.filter(s => (s.hostId || 'local') === id || s.hostId === 'runtime:' + id)
-      return {host, bots, items, chats, times, agents, trees, projects, workers, spaces:sdk}
+      const sdk = spaces.filter(s => !isBoardWorkspace(s) &&
+        ((s.hostId || 'local') === id || s.hostId === 'runtime:' + id))
+      return {host, bots, items, chats, times, agents, trees:trees.filter(t=>!isBoardWorkspace(t)),
+        projects, workers, spaces:sdk}
     }))
     for (const key of cache.keys()) if (!used.has(key)) cache.delete(key)
     return {data, problems}

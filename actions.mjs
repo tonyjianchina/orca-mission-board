@@ -1,12 +1,37 @@
 import {createHash} from 'node:crypto'
+import {constants} from 'node:fs'
+import {copyFile,lstat,mkdir,realpath} from 'node:fs/promises'
+import {homedir} from 'node:os'
+import {join} from 'node:path'
 import {questionDetails} from './model.mjs'
 import {unansweredChoices} from './panel/filter.js'
-import {cli} from './sources.mjs'
+import {boardDirectory,cli} from './sources.mjs'
 import {pluginKey} from './rail/lifecycle.mjs'
 
-export function showBoard(run = cli, key = pluginKey) {
+// Orca registers the editor file's parent as a workspace. Keep it independent
+// of the plugin's changing installation hash and of the user's current project.
+export async function showBoard(run = cli, key = pluginKey, directory = join(homedir(),boardDirectory)) {
   if (!key) throw new Error('无法定位已安装的任务看板')
-  return run('local',['plugin','open',key,'--panel','board'])
+  await mkdir(directory,{recursive:true,mode:0o700})
+  if (await realpath(directory)!==directory) throw new Error('看板目录指向其他位置')
+  const file = join(directory,'任务看板.orcaboard')
+  try {
+    await copyFile(new URL('./任务看板.orcaboard',import.meta.url),file,constants.COPYFILE_EXCL)
+  } catch (error) {
+    if (error.code!=='EEXIST') throw error
+    if (!(await lstat(file)).isFile()) throw new Error('看板文件无效')
+  }
+  const result = await run('local',['plugin','open',key,'--editor',file])
+  try {
+    const {repo} = await run('local',['repo','show','--repo','path:'+directory])
+    if (repo.path===directory && repo.kind==='folder' && repo.id && !repo.hiddenAt) {
+      await run('local',['repo','hide','--repo','id:'+repo.id,'--host','local'])
+    }
+  } catch (error) {
+    // The editor may already belong to a registered parent workspace.
+    if (error.message!=='repo_not_found') console.warn('无法隐藏看板目录',error.message)
+  }
+  return result
 }
 
 export async function navigate(orca, task, child, run = cli) {

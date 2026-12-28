@@ -6,7 +6,11 @@ Orca 1.4 系列插件（`mission-board`），按状态查看已配对主机的 B
 
 ### 入口与角标
 
-点最左侧活动栏「…」下方的看板图标，Orca 会执行 `showBoard`，通过 `--panel board` 打开右侧的「任务看板」面板。角标优先显示红色待处理数，在已适配的 1.4.324 入口上，待处理为零时显示橙色未读数，两项为零时隐藏。当前窗口未加载该图标时，点左下角的任务计数。也可使用命令「打开跨主机任务看板」。
+点最左侧活动栏「…」下方的看板图标，Orca 会执行 `showBoard`，通过 `--editor` 在中间工作区打开「任务看板」标签页。再次点击会切回同一标签页。左下角的任务计数、命令「打开跨主机任务看板」和右侧面板的「宽屏」按钮也会打开这个标签页。
+
+首次打开时，插件在 `~/Library/Application Support/orca/mission-board/任务看板/` 创建 `任务看板.orcaboard`。Orca 会把文件所在目录登记为文件夹工作区。插件核对目录和类型后，通过 `orca repo hide` 在本机侧栏隐藏这个专用目录。它仍会出现在 `orca repo list` 中。插件升级后沿用同一文件，避免把安装包的哈希目录加入项目列表。
+
+角标优先显示红色待处理数。在已适配的 1.4.324 入口上，待处理为零时显示橙色未读数，两项为零时隐藏。
 
 ### 看板数据和操作
 
@@ -44,11 +48,11 @@ Orca 1.4.324 可从本机已安装的客户端构建带原生卡片的看板。�
 npm install --prefix .orca/native-detail --no-audit --no-fund --save-exact acorn@8.15.0 eslint-scope@8.4.0 esbuild@0.27.7 postcss@8.5.6
 node native/build.mjs
 npm install --prefix .orca --no-save --no-package-lock --ignore-scripts jsdom@31.3.0
-orca plugin test .orca/releases/1.3.6 --json
-orca plugin check .orca/releases/1.3.6 --json
+orca plugin test .orca/releases/1.3.7 --json
+orca plugin check .orca/releases/1.3.7 --json
 ```
 
-将 `.orca/releases/1.3.6` 作为本机插件目录安装。生成的客户端代码只保存在本机，源码目录默认加载通用版。
+将 `.orca/releases/1.3.7` 作为本机插件目录安装。生成的客户端代码只保存在本机，源码目录默认加载通用版。
 
 ### 通用安装
 
