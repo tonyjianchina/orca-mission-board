@@ -27,12 +27,13 @@ console.log('Verified dependency paths:',paths.length)
 // Match the accepted 1.4.323 components modulo bundler identifier names.
 const {code,bindings} = require('./rail-shape.cjs')(source,load)
 
-async function test(slots,menu) {
+async function test(slots,menu,pluginKey) {
   const {showBoard} = await import('../actions.mjs')
   const {badge} = await import('../model.mjs')
   const {railStatus} = await import('./lifecycle.mjs')
   const state = (needs,active=true,unread) => ({
-    'local.mission-board':{counts:railStatus(
+    'unrelated.plugin':{counts:{text:'22 待我 · 5 进行中',tooltip:'打开跨主机任务看板 · 活动栏 · '}},
+    [pluginKey]:{counts:railStatus(
       badge({counts:{needs,running:5,unread},at:1,problems:[]}),{active}
     )}
   })
@@ -46,7 +47,7 @@ async function test(slots,menu) {
       return ()=>{notify=null}
     },
     async invokeCommand(command) {
-      assert.equal(command.pluginKey,'local.mission-board')
+      assert.equal(command.pluginKey,pluginKey)
       if (command.commandId==='syncRead') {
         syncCount++
         assert.equal(command.args.turns.length,0)
@@ -54,7 +55,7 @@ async function test(slots,menu) {
       }
       assert.equal(command.commandId,'showBoard')
       if (fail) throw Error('isolated failure')
-      await showBoard(async (host,args)=>calls.push([host,...args]))
+      await showBoard(async (host,args)=>calls.push([host,...args]),command.pluginKey)
     }
   }
   const nothing = ()=>null
@@ -104,8 +105,18 @@ async function test(slots,menu) {
   assert.equal(tree.root.findAllByType('style').length,1)
   await act(async()=>{await Promise.all([tile().props.onClick(),tile().props.onClick()])})
   assert.equal(calls.length,1)
-  assert.deepEqual(calls[0].slice(0,5),['local','plugin','open','local.mission-board','--editor'])
-  assert.equal(calls[0][5],path.resolve(__dirname,'..','任务看板.orcaboard'))
+  assert.deepEqual(calls[0],['local','plugin','open',pluginKey,'--panel','board'])
+  if (hook.includes('syncBoardReads')) {
+    pluginKey = 'another-org.mission-board'
+    await act(async()=>notify(state(1,true,3)))
+    assert.equal(syncCount,3)
+    await act(async()=>tile().props.onClick())
+    assert.equal(calls[1][3],pluginKey)
+    const duplicate = state(1,true,3)
+    duplicate['other.mission-board'] = duplicate[pluginKey]
+    await act(async()=>notify(duplicate))
+    assert.equal(tile(),undefined)
+  }
   await act(async()=>notify(state(0,false)))
   assert.equal(tile(),undefined)
   assert.equal(tree.root.findAllByType('style').length,0)
@@ -120,7 +131,13 @@ async function test(slots,menu) {
   console.log(menu, 'placement, counts, command, fallback and cleanup passed')
 }
 
-test(5,'more').then(()=>test(12,'customize')).catch(error=>{
+async function run() {
+  for (const key of ['local.mission-board','tonyjianchina.mission-board']) {
+    await test(5,'more',key)
+    await test(12,'customize',key)
+  }
+}
+run().catch(error=>{
   console.error(error.message,error.stack.split('\n').slice(-5))
-  process.exitCode=1
+  process.exit(1)
 })

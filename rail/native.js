@@ -1,6 +1,6 @@
 // Bundled only into the verified 1.4.324 activity rail. Capture one completed
 // turn per pane. The worker receives neither prompts nor message contents.
-async function syncBoardReads(store, plugins, current) {
+async function syncBoardReads(store, plugins, pluginKey, current) {
   const snapshot = store.getState()
   const turns = []
   for (const [key, agent] of snapshot.agentStatusByPaneKey.entries()) {
@@ -15,7 +15,7 @@ async function syncBoardReads(store, plugins, current) {
     if (unread || ack >= start) turns.push([key, agent.updatedAt, start, unread])
   }
   const result = await plugins.invokeCommand({
-    pluginKey:'local.mission-board', commandId:'syncRead', args:{turns}
+    pluginKey, commandId:'syncRead', args:{turns}
   })
   if (!current() || !Array.isArray(result)) return
   const wanted = new Set(result)
@@ -38,7 +38,7 @@ async function syncBoardReads(store, plugins, current) {
 
 // The status subscription wakes the bridge immediately after a board read.
 // A heartbeat also covers reads made in Orca when the counts have not changed.
-function watchBoardReads(store, plugins) {
+function watchBoardReads(store, plugins, pluginKey) {
   let busy = false
   let disposed = false
   let pending = false
@@ -47,7 +47,7 @@ function watchBoardReads(store, plugins) {
     if (busy) { pending = true; return }
     busy = true
     try {
-      await syncBoardReads(store, plugins, () => !disposed)
+      await syncBoardReads(store, plugins, pluginKey, () => !disposed)
     } catch {
       // A stopped or older plugin can still use its normal board entry.
     } finally {
@@ -59,5 +59,5 @@ function watchBoardReads(store, plugins) {
     }
   }
   const timer = setInterval(poll, 5000)
-  return {poll, stop() { disposed = true; clearInterval(timer) }}
+  return {pluginKey, poll, stop() { disposed = true; clearInterval(timer) }}
 }

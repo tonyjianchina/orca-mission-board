@@ -114,6 +114,30 @@ def exercise(root):
     assert patch.sha((resources/'app.asar').read_bytes())==archive_hash
 
 
+def exercise_324_variants(root):
+    app = root/'Orca.app'
+    backups = root/'backups'
+    subprocess.run(['/bin/cp','-cR',patch.APP,app],check=True)
+    _,target,_,_,_,base,_ = patch.locate(app)
+    worktrees = target.with_name(patch.WORKTREE_FILE_324)
+    badge = patch.locate_badges(app)
+    badge[1].write_bytes(badge[5])
+    for value,expected in [(b'!0',patch.BADGE_RAIL_324),(b'!1',patch.BADGE_GROUPED_324)]:
+        for file,source in [(target,base),(worktrees,worktrees.read_bytes())]:
+            preference = b'preferProjectGrouping:'+value
+            file.write_bytes(source.replace(b'preferProjectGrouping:!1',preference)
+                             .replace(b'preferProjectGrouping:!0',preference))
+        record = patch.locate(app)
+        assert patch.release_key(record)==expected
+        assert patch.verify_upgrade(record)==expected
+        assert patch.restore(app,backups,'startup')['state']=='installed'
+        assert patch.sha(target.read_bytes())==expected[-1]
+        assert patch.restore(app,backups,'startup')['state']=='present'
+        assert patch.verify_upgrade(patch.locate(app),check_badges=True)==expected
+        assert badge[1].read_bytes()==badge[5]
+        print('Verified rail, native read and opt-in Bot badges',expected[-1])
+
+
 if __name__=='__main__':
     record = patch.locate(patch.APP)
     if record[0] == patch.AIR_TRIAL[0]:
@@ -123,5 +147,5 @@ if __name__=='__main__':
         assert patch.verify_upgrade(record) == patch.release_key(record)
         print('Verified point release',record[0])
         if record[0]=='1.4.324':
-            assert patch.verify_upgrade(record,check_badges=True) == patch.release_key(record)
-            print('Verified native read and Bot badges together',record[0])
+            with tempfile.TemporaryDirectory(dir=patch.FIXTURES) as temp:
+                exercise_324_variants(Path(temp))

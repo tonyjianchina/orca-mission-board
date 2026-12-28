@@ -66,7 +66,7 @@ class RailTest(unittest.TestCase):
     def test_badges_explicit_trial_and_independent_rollback(self):
         target,original,candidate = self.badge_fixture()
         self.assertEqual(len(original),len(candidate))
-        self.assertEqual(patch.sha(candidate),self.badge_release[-1])
+        self.assertEqual(patch.release_key(patch.locate_badges(self.app)),self.badge_release)
         self.assertEqual(self.apply()['state'],'installed')
         self.assertEqual(self.apply('startup')['state'],'present')
         self.assertEqual(self.apply('badges-check')['state'],'review-required')
@@ -316,14 +316,17 @@ class RailTest(unittest.TestCase):
         legacy.touch()
         self.assertEqual(self.apply('startup')['state'],'disabled')
         (self.backups/'enabled-v2').touch()
-        for variant in (patch.AIR_TRIAL,patch.PRO_GROUPED):
-            value=b'preferProjectGrouping:!0' if variant==patch.AIR_TRIAL else b'preferProjectGrouping:!1'
+        variants = (patch.BADGE_RAIL_324,patch.BADGE_GROUPED_324) if self.version=='1.4.324' else (
+            patch.AIR_TRIAL,patch.PRO_GROUPED)
+        for variant,flag in zip(variants,(b'!0',b'!1')):
+            value=b'preferProjectGrouping:'+flag
             self.target.write_bytes(self.original.replace(b'preferProjectGrouping:!1',value)
                                     .replace(b'preferProjectGrouping:!0',value))
             key = patch.release_key(patch.locate(self.app))
-            if self.version == variant[0]:
-                self.assertEqual(key, variant)
-            with override.object(patch, 'APPROVED_RELEASES', frozenset([key])):
+            self.assertEqual(key, variant)
+            with override.object(patch,'verify_upgrade',side_effect=AssertionError('正式安装包没有 QA')):
+                self.assertEqual(self.apply('verify')['state'],'verified')
+                patch.require_live_action(key,'startup')
                 self.assertEqual(self.apply('startup')['state'],'installed')
                 self.assertEqual(patch.sha(self.target.read_bytes()),key[-1])
                 self.assertEqual(self.apply('startup')['state'],'present')

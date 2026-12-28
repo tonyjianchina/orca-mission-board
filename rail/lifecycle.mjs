@@ -1,15 +1,35 @@
 import {execFile} from 'node:child_process'
+import {readFileSync,realpathSync} from 'node:fs'
+import {homedir} from 'node:os'
+import {basename,dirname,join} from 'node:path'
 import {fileURLToPath} from 'node:url'
+
+const plugins = join(homedir(),'Library/Application Support/orca/plugins')
+
+export function installationKey(root, directory = plugins) {
+  const parent = dirname(root)
+  const key = basename(parent)
+  const hash = basename(root)
+  if (dirname(parent)!==directory || !/^[\w-]+\.mission-board$/.test(key) ||
+      !/^[0-9a-f]{64}$/.test(hash)) return null
+  try {
+    const script = join(root,'rail/restore.py')
+    const manifest = JSON.parse(readFileSync(join(root,'orca-plugin.json'),'utf8'))
+    if (manifest.id==='mission-board' && manifest.main==='worker.mjs' &&
+        realpathSync(script)===script && readFileSync(join(parent,'current'),'utf8').trim()===hash) return key
+  } catch { /* Uninstalled or replaced while starting. */ }
+  return null
+}
+
+export const pluginKey = import.meta.url.startsWith('file:')
+  ? installationKey(dirname(dirname(fileURLToPath(import.meta.url)))) : null
 
 export async function restoreRail() {
   // New point releases must pass the isolated loader and rail checks first.
-  if (!import.meta.url.startsWith('file:')) {
-    return {active:false,notice:'无法定位看板安装目录，已保留左下角入口'}
-  }
-  const script = fileURLToPath(new URL('./restore.py',import.meta.url))
-  if (!script.includes('/plugins/local.mission-board/')) {
+  if (!pluginKey) {
     return {active:false,notice:'当前运行目录未识别为正式看板，已保留左下角入口'}
   }
+  const script = fileURLToPath(new URL('./restore.py',import.meta.url))
   return new Promise(resolve=>{
     execFile('/opt/homebrew/bin/python3',['-IB',script,'startup'],
       {timeout:30000,maxBuffer:16384}, (error,out)=>{

@@ -15,13 +15,17 @@ function useLocalMissionBoardRail(React, runtime, RailButton, RailTooltip, repor
     const receive = state => {
       if (disposed) return
       received = true
-      const counts = state?.['local.mission-board']?.counts
+      // Never send pane state to an ambiguous installation.
+      const keys = Object.keys(state || {}).filter(key => /^[\w-]+\.mission-board$/.test(key) &&
+        state[key]?.counts?.tooltip?.startsWith('打开跨主机任务看板 · 活动栏 · '))
+      const pluginKey = keys.length === 1 ? keys[0] : null
+      const counts = pluginKey && state[pluginKey].counts
       const match = /^(\d+) 待我 · (\d+) 进行中/.exec(counts?.text || '')
-      if (!match || counts.visible === false || !counts.tooltip?.startsWith('打开跨主机任务看板 · 活动栏 · ')) {
+      if (!match || counts.visible === false) {
         setItem(null)
         return
       }
-      setItem({count:Number(match[1]), text:counts.text, tooltip:counts.tooltip})
+      setItem({pluginKey, count:Number(match[1]), text:counts.text, tooltip:counts.tooltip})
     }
     try {
       unsubscribe = plugins.onStatusBarChanged(receive)
@@ -43,7 +47,7 @@ function useLocalMissionBoardRail(React, runtime, RailButton, RailTooltip, repor
     if (busy.current) return
     busy.current = true
     try {
-      await window.api.plugins.invokeCommand({pluginKey:'local.mission-board',commandId:'showBoard'})
+      await window.api.plugins.invokeCommand({pluginKey:item.pluginKey,commandId:'showBoard'})
     } catch {
       setFailed(true)
       report('任务看板打开失败，已恢复左下角入口')

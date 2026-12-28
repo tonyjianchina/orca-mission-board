@@ -8,6 +8,7 @@ import {build,summary,badge,syncReplies} from './model.mjs'
 import {collector,day} from './sources.mjs'
 import {initial,select,directoryFor,ownerKey,searchDirectory} from './panel/filter.js'
 import {navigate,replyHandler,showBoard} from './actions.mjs'
+import {installationKey} from './rail/lifecycle.mjs'
 
 const accepted = {status:'accepted',receipt:{orcaSessionId:'thread',requestId:'request'}}
 const now = 1798289000000
@@ -223,12 +224,42 @@ test('等待列跨主机按开始时间升序，同一时间按最近更新排�
 test('跳转仅使用工作进程解析的会话、工作区、固定看板，独立主机路由',async()=>{
   const calls = []
   const run = async (...args)=>calls.push(args)
-  await showBoard(run)
+  await showBoard(run,'local.mission-board')
   await navigate(null,board.rows[1],null,run)
   await navigate({host:{call:async (...args)=>{calls.push(args);return {opened:true}}}},board.rows[0],0,run)
-  assert.match(calls[0][1].at(-1),/任务看板\.orcaboard$/)
+  assert.deepEqual(calls[0],['local',['plugin','open','local.mission-board','--panel','board']])
   assert.deepEqual(calls[1],['peer',['bot','chats','open','thread','--bot','a','--focus']])
   assert.deepEqual(calls[2],['workspace.open',{workspaceId:'identity:one'}])
+})
+
+test('只有 Orca 当前安装的看板可启用活动栏，面板命令使用同一个插件键',async t=>{
+  const plugins = await realpath(await mkdtemp(join(tmpdir(),'board-plugins-')))
+  t.after(()=>rm(plugins,{recursive:true,force:true}))
+  const hash = 'a'.repeat(64)
+  for (const key of ['local.mission-board','tonyjianchina.mission-board','other-org.mission-board','other.plugin']) {
+    const parent = join(plugins,key)
+    const root = join(parent,hash)
+    const script = join(root,'rail/restore.py')
+    const manifest = join(root,'orca-plugin.json')
+    await mkdir(dirname(script),{recursive:true})
+    await writeFile(script,'')
+    await writeFile(manifest,JSON.stringify({id:'mission-board',main:'worker.mjs'}))
+    assert.equal(installationKey(root,plugins),null)
+    await writeFile(join(parent,'current'),hash)
+    assert.equal(installationKey(root),null)
+    const found = installationKey(root,plugins)
+    if (key==='other.plugin') {
+      assert.equal(found,null)
+      continue
+    }
+    assert.equal(found,key)
+    await showBoard(async (host,args)=>{
+      assert.equal(host,'local')
+      assert.deepEqual(args,['plugin','open',key,'--panel','board'])
+    },found)
+    await writeFile(manifest,JSON.stringify({id:'wrong',main:'worker.mjs'}))
+    assert.equal(installationKey(root,plugins),null)
+  }
 })
 
 test('未显示为标签页的 Bot 聊天通过归属和关闭状态复核，选项只供用户选择',async()=>{

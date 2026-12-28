@@ -18,7 +18,6 @@ import time
 PROJECT = Path(__file__).resolve().parent
 SHIPIT = Path.home() / 'Library/Caches/com.stablyai.orca.ShipIt'
 DATA = Path.home() / 'Library/Application Support/orca'
-PLUGIN = 'local.mission-board'
 TARGET = 'file:///Applications/Orca.app/'
 REQUEST = b'Detected this as an install request'
 MOVED = b' to file:///Applications/Orca.app/'
@@ -39,17 +38,29 @@ def check(condition, message):
 
 def active_release():
     plugins = DATA / 'plugins'
-    item = json.loads((plugins / 'plugins.lock.json').read_bytes())['plugins'][PLUGIN]
+    entries = json.loads((plugins / 'plugins.lock.json').read_bytes())['plugins']
+    # This optional ShipIt watcher only trusts locally built release copies.
+    # Repository installs use the packaged startup verifier.
+    matches = [(key, item) for key, item in entries.items()
+               if re.fullmatch(r'[\w-]+\.mission-board', key)
+               and item['source'].get('kind') == 'local-path']
+    check(len(matches) == 1, '未找到唯一的本机看板')
+    plugin, item = matches[0]
     version = item['version']
     digest = item['contentHash']
     check(re.fullmatch(r'\d+\.\d+\.\d+', version) and
           tuple(map(int, version.split('.'))) >= (1, 2, 6), '看板版本需复核')
     check(re.fullmatch('[0-9a-f]{64}', digest) and
-          (plugins / PLUGIN / 'current').read_text().strip() == digest, '看板正在更新')
+          (plugins / plugin / 'current').read_text().strip() == digest, '看板正在更新')
     source = PROJECT / '.orca/releases' / version
     check(item['source'] == {'kind': 'local-path', 'path': str(source)}
           and source.resolve() == source, '未知的看板来源')
-    installed = plugins / PLUGIN / digest
+    # A same-version rebuild can be staged before the installed worker updates.
+    pinned = source.with_name(version + '-' + digest)
+    if pinned.is_dir():
+        check(pinned.resolve() == pinned, '看板发布目录异常')
+        source = pinned
+    installed = plugins / plugin / digest
     for file in source.rglob('*'):
         if file.is_file():
             local = installed / file.relative_to(source)
@@ -62,10 +73,10 @@ def active_release():
     with closing(sqlite3.connect(profile.as_uri() + '?mode=ro', uri=True, timeout=0.2)) as db:
         enabled, consent, disabled = db.execute("""
             SELECT json_extract(payload, '$.pluginSystemEnabled'),
-                   json_extract(payload, '$.pluginConsents."local.mission-board"'),
+                   json_extract(payload, ?),
                    EXISTS(SELECT 1 FROM json_each(payload, '$.disabledPlugins') WHERE value=?)
             FROM profile_state_documents WHERE domain='settings'
-        """, (PLUGIN,)).fetchone()
+        """, (f'$.pluginConsents."{plugin}"', plugin)).fetchone()
     check(enabled == 1 and consent and consent == item['capabilityHash'] and not disabled,
           '看板已停用或权限已变化')
     return source, digest
@@ -75,6 +86,8 @@ def load_rail(source):
     spec = importlib.util.spec_from_file_location('restore', source / 'rail/restore.py')
     rail = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(rail)
+    # The local QA tools are deliberately excluded from plugin releases.
+    rail.QA = PROJECT / '.orca/qa'
     return rail
 
 

@@ -33,7 +33,7 @@ function extract(source,name) {
   return source.slice(start,start+tail.index+1)
 }
 
-async function verify() {
+async function verify(pluginKey) {
   const {botBadgeStatus} = await import('./lifecycle.mjs')
   const {build,syncReplies} = await import('../model.mjs')
   const now = 1798354371273
@@ -48,7 +48,7 @@ async function verify() {
   const board = build({data,problems:[]},now)
   await syncReplies(board,async row=>row.number===241 ? {manual:'accepted'} : {})
   assert.equal(board.counts.needs,1)
-  const state = {'local.mission-board':{'bot-replies':botBadgeStatus(data,board)}}
+  const state = {[pluginKey]:{'bot-replies':botBadgeStatus(data,board)}}
   let listener,release
   const plugins = {
     onStatusBarChanged(fn){listener=fn},
@@ -108,7 +108,7 @@ async function verify() {
   items[0].othersLastEventId='e3533'
   const second = build({data,problems:[]},now)
   await syncReplies(second,async row=>row.number===241 ? {manual:'accepted'} : {})
-  await act(async()=>listener({'local.mission-board':{'bot-replies':botBadgeStatus(data,second)}}))
+  await act(async()=>listener({[pluginKey]:{'bot-replies':botBadgeStatus(data,second)}}))
   assert.equal(total,2)
   await act(async()=>listener({}))
   assert.equal(total,3,'plugin removal did not restore native count')
@@ -116,7 +116,7 @@ async function verify() {
   console.log('Native Bot selector, React count, group, new event and fallback passed')
 }
 
-verify().catch(error=>{
+verify('local.mission-board').then(()=>verify('tonyjianchina.mission-board')).catch(error=>{
   console.error(error)
   process.exitCode=1
 })

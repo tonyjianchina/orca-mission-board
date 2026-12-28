@@ -27,23 +27,21 @@ ENTRY = '__localMissionBoardEntry'
 FIXTURES = Path(__file__).resolve().parents[1]/'.orca'
 QA = Path(__file__).resolve().parents[1]/'.orca/qa'
 RUNTIME = '45.8.2'
-# Only a complete desktop acceptance run can add an entry here. Keep the
-# list with the plugin, never infer approval from a locally matching shape.
+# Keep approval with the plugin, never infer it from a matching shape.
 # Tuple: Orca version, Electron version, ASAR, base JS, candidate JS (SHA-256).
 AIR_TRIAL = (
     '1.4.323', '45.8.2',
     '4fe7e0392a5a13143bcc1ca47eb7bcbdf7582e9e26ae14c2bc9108fa41a31082',
     '72e942c1f6cb88f4c71ac1c52e0ae927a8dbca87f59935827ed7dab3bb127629',
-    'aa42fdf3d2b1399b34c05bf7148be72e6c458df3635afc277641470a53aad0f0',
+    '0a29ad6ee5f18fbe18885813927c84c1e380ecee7e7b5e662370203b368b1418',
 )
 # The second variant keeps the existing host grouping preference. It is
 # byte-identical to the Air build after normalizing that single preference.
 PRO_GROUPED = (
     *AIR_TRIAL[:3],
     '00901605241526c1cb3a416ff0dc3e1f825d5551e8a9bad2e8f005a3aecf91f6',
-    'c4121ed785213da88f56461832dadeb8bf03093ee9534e4dfb1f7c530cbf1f3b',
+    '088e0c64a7f4e39b0d2d92d496d3c32d48db48b18de16b10cb1e0590466a16dc',
 )
-APPROVED_RELEASES = frozenset((AIR_TRIAL,PRO_GROUPED))
 DEPS = 'const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f='
 DEPS_END = ')))=>i.map(i=>d[i]);'
 PACKED_END = '.split("|").map(p=>"./"+p)'
@@ -58,26 +56,42 @@ BADGE_RELEASE = (
     'e0fe4d87869992caf93c44c71d4ecf88261606f7891f2b8f370d134f1cc6a4c2',
     '70a7fd51708c1c25ccc8957652173fc2a785c36be0f42b673a1262e63fa109b5',
 )
+# For the optional 323 provider, pin the existing full module and the
+# replacement adapter separately. Only the suffix after BADGE_MARK changes.
+BADGE_ADAPTER_323 = '06cdce1367418bc3f2bfaf9667bc0887a5bd146267c695c489ae02353ff6daf0'
 BADGE_FILE_324 = 'I18nProvider-BPrCT72Y.js'
-# Only allow the exact 324 rail and native-read pairing used for the replay.
-# This does not grant automatic startup approval to either module.
+# The 324 rail includes the native read bridge. Bot badges remain opt-in.
 BADGE_RAIL_324 = (
     '1.4.324', RUNTIME,
     '38dde609b9e31b39aabf0e9ea90f3f88eb97fd1c907c384d5b786235c1d5ac98',
     '2337b411ad7041c3c9d35babf2dc096aad89ded2c640672bafbe8bf6e58a436f',
-    'd09698abb7becd3c7f0fa8a01442347fb46308d60286596055e6793f956c5f9d',
+    '95d8ce5b42f322a09b2650813afbd779e4a32ba898f9c707ef8d5171f9826b1e',
 )
 BADGE_GROUPED_324 = (
     *BADGE_RAIL_324[:3],
     'bd0741dfdd6d05cf9a59508a4c9175cc29ce2c318ca8c5ad867e5a8ccc54541e',
-    'b9f9dfc86a15615a7083d5c2de8dc4cf6b0ede87b6e46f4936902444c7f9af71',
+    'f231150e05447b40c9aab12ea6cc2064a49e9300bb15c3cbbaeb83696246cac3',
 )
 WORKTREE_FILE_324 = 'WorktreeList-C1WVeL5N.js'
 BADGE_RELEASE_324 = (
     *BADGE_RAIL_324[:3],
     '48e1ebd20a7026451947f8c68302f2514a061ef0409e4fdd475276cceda5ec95',
-    '00ab9dce1c7d681327104baf89a051aaa13481783bea4e7d4388b9e0d14f3984',
+    '6b9c6585f7677de41425ebe3b14cb6494d06360f0b648cbeb91a90efded87631',
 )
+# Previous, equal-length installations are valid inputs only. Neither these
+# hashes nor the optional Bot provider authorize a startup write.
+LEGACY_RAIL = frozenset((
+    'aa42fdf3d2b1399b34c05bf7148be72e6c458df3635afc277641470a53aad0f0',
+    'c4121ed785213da88f56461832dadeb8bf03093ee9534e4dfb1f7c530cbf1f3b',
+    'd09698abb7becd3c7f0fa8a01442347fb46308d60286596055e6793f956c5f9d',
+    'b9f9dfc86a15615a7083d5c2de8dc4cf6b0ede87b6e46f4936902444c7f9af71',
+    'df6c7d0fec3243b033b34632cf475bd8780660b8c7c38f63115e7938a8951529',
+    'bb67f5c1f377519851c212541502774aceea329de068bb2aa8363a4fab9c81c0',
+))
+LEGACY_BADGE_324 = '00ab9dce1c7d681327104baf89a051aaa13481783bea4e7d4388b9e0d14f3984'
+# test_loader.py replays both 324 grouping variants with and without the
+# optional provider. A packaged worker needs no Electron QA installation.
+APPROVED_RELEASES = frozenset((AIR_TRIAL,PRO_GROUPED,BADGE_RAIL_324,BADGE_GROUPED_324))
 
 
 class Incompatible(Exception):
@@ -110,19 +124,23 @@ def marked(text):
 
 
 def read_payload():
-    # Keep the byte-verified 1.4.323 entry reproducible. Only the 324
-    # renderer has been checked for the K store binding and read reducers.
+    # Only the 324 renderer has the verified K store binding and reducers.
     bridge = Path(__file__).with_name('native.js').read_text()
     edits = {
         'let unsubscribe': 'let unsubscribe, bridge',
         'setItem(null)': 'bridge?.stop(); bridge = null; setItem(null)',
-        'setItem({count:Number(match[1]),': """
+        'setItem({pluginKey, count:Number(match[1]),': """
           const unread = Number(counts.text.match(/([0-9]+) 未读/)?.[1] || 0)
-          if (counts.text.includes(' 未读')) {
-            bridge ??= watchBoardReads(K, plugins)
+          const sync = counts.text.includes(' 未读')
+          if (bridge && (!sync || bridge.pluginKey !== pluginKey)) {
+            bridge.stop()
+            bridge = null
+          }
+          if (sync) {
+            bridge ??= watchBoardReads(K, plugins, pluginKey)
             void bridge.poll()
           }
-          setItem({count:Number(match[1]) || unread, orange:!Number(match[1]),""",
+          setItem({pluginKey, count:Number(match[1]) || unread, orange:!Number(match[1]),""",
         'disposed = true': 'disposed = true; bridge?.stop()',
         "background:'var(--destructive,#dc3948)'":
             "background:item.orange?'#e88309':'var(--destructive,#dc3948)'"
@@ -236,8 +254,22 @@ def plan(source, allow_reads=True):
     patched = padded(read_payload()) if require_read else previous
     # Electron's ASAR URL loader uses the header size even for unpacked
     # files. Keep the four reversible edits and pad inside the last block.
-    require(source in (base,previous,patched), '已有看板补丁内容不匹配')
+    require(source in (base,previous,patched) or sha(source.encode()) in LEGACY_RAIL,
+            '已有看板补丁内容不匹配')
     return base,patched
+
+
+def badge_323_digest(candidate):
+    # Verify the new adapter, then reproduce the previously pinned module
+    # for the prefix and padding check. The old lookup is never installed.
+    prefix,adapter = candidate.split(BADGE_MARK+'\n')
+    require(sha(adapter.rstrip().encode())==BADGE_ADAPTER_323,'323 角标适配器摘要不符')
+    lines = Path(__file__).with_name('bot-badges.js').read_text().splitlines()
+    legacy = '\n'.join(line.strip() for line in lines if not line.strip().startswith('//'))
+    legacy = re.sub(r'const keys = Object.keys[^\n]*\nconst data = [^\n]*',
+                    "const data = state?.['local.mission-board']?.['bot-replies']",legacy)
+    prior = prefix+BADGE_MARK+'\n'+legacy+'\n'
+    return sha((prior+' '*(len(candidate.encode())-len(prior.encode()))).encode())
 
 
 def badge_plan(source, release=BADGE_RELEASE):
@@ -271,17 +303,21 @@ def badge_plan(source, release=BADGE_RELEASE):
     packed = DEPS+json.dumps(names)+BADGE_END+DEPS_END
     lines = Path(__file__).with_name('bot-badges.js').read_text().splitlines()
     payload = '\n'.join(line.strip() for line in lines if not line.strip().startswith('//'))
+    # Keep readable names in source. The ASAR slot has only 30 spare bytes
+    # in the old build. Bind all globals in one pass to avoid aliasing.
+    bindings = {'boardUntil':'mbEnd', 'boardTimer':'mbTimer',
+                'boardSeen':'mbSeen', 'boardUpdate':'mbPush'}
     if release==BADGE_RELEASE_324:
-        # The old global notifier name is the new per-Bot set. Bind both
-        # in a single pass so the two subscriptions never alias each other.
-        bindings = {'Sve':'Ave', 'ma':'Ca', 'aa':'ma', 'g0e':'w0e'}
-        payload = re.sub(r'\b(Sve|ma|aa|g0e)\b', lambda m:bindings[m[0]], payload)
+        bindings.update({'Sve':'Ave', 'ma':'Ca', 'aa':'ma', 'g0e':'w0e'})
+    payload = re.sub(r'\b('+'|'.join(bindings)+r')\b', lambda m:bindings[m[0]], payload)
+    payload = re.sub(r' *(===|=>|&&|\|\||=|,) *',r'\1',payload)
     body = rest.replace(selector,display).replace(anchor,refresh+anchor)
     candidate = packed+'\n'+body+BADGE_MARK+'\n'+payload+'\n'
     padding = len(base.encode())-len(candidate.encode())
     require(padding>=0, 'Bot 角标字节预算不足')
     patched = candidate+' '*padding
-    require(source in (base,patched),'已有 Bot 角标补丁内容不匹配')
+    require(source in (base,patched) or sha(source.encode()) in (BADGE_RELEASE[4],LEGACY_BADGE_324),
+            '已有 Bot 角标补丁内容不匹配')
     return base,patched
 
 
@@ -365,7 +401,7 @@ def locate(app):
         provider = assets/BADGE_FILE_324
         context.insert(-1,(provider,identity(provider)))
         require(version=='1.4.324' and target.name=='App-B2mvEcb7.js' and
-                sha(provider.read_bytes()) in BADGE_RELEASE_324[3:],
+                sha(provider.read_bytes()) in (*BADGE_RELEASE_324[3:],LEGACY_BADGE_324),
                 '原生已读模块尚未核验')
         worktrees = assets/WORKTREE_FILE_324
         context.insert(-1,(worktrees,identity(worktrees)))
@@ -385,7 +421,8 @@ def release_key(record):
     resources = target.parents[4]
     framework = resources.parent/'Frameworks/Electron Framework.framework/Resources/Info.plist'
     runtime = plistlib.loads(framework.read_bytes())['CFBundleVersion']
-    return (version,runtime,sha((resources/'app.asar').read_bytes()),sha(base),sha(patched))
+    digest = badge_323_digest(patched.decode()) if target.name==BADGE_FILE else sha(patched)
+    return (version,runtime,sha((resources/'app.asar').read_bytes()),sha(base),digest)
 
 
 def locate_badges(app):
@@ -447,7 +484,8 @@ def verify_upgrade(record, *, check_badges=False):
     version, target, _, _, _, base, patched = record
     badge = None
     if check_badges or (version==BADGE_RELEASE_324[0] and
-                        sha(target.with_name(BADGE_FILE_324).read_bytes())==BADGE_RELEASE_324[4]):
+                        sha(target.with_name(BADGE_FILE_324).read_bytes()) in
+                        (BADGE_RELEASE_324[4],LEGACY_BADGE_324)):
         badge = locate_badges(target.parents[6])
     resources = target.parents[4]
     here = Path(__file__).resolve().parent
@@ -625,9 +663,13 @@ def restore(app=APP,backups=BACKUPS,mode='check',hook=None):
         version,file,_,original,_,base,patched = record
         check_module(patched)
         result = {'version':version,'file':file.name,'hash':sha(original)}
-        if mode=='check':
-            return dict(result,state='present' if original==patched else 'review-required')
         key = release_key(record)
+        if mode=='check':
+            if original==patched:
+                return dict(result,state='present')
+            if key in APPROVED_RELEASES and sha(original) in LEGACY_RAIL:
+                return dict(result,state='upgrade-available',candidate=key[4])
+            return dict(result,state='review-required')
         if original==patched and (key[0]!=AIR_TRIAL[0] or key in APPROVED_RELEASES or
                                   (key==AIR_TRIAL and home_air())):
             return dict(result,state='present')

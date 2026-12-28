@@ -11,7 +11,8 @@ function boardCount(bot, count) {
 function boardUpdate(state) {
   boardSeen = true
   clearTimeout(boardTimer)
-  const data = state?.['local.mission-board']?.['bot-replies']
+  const keys = Object.keys(state || {}).filter(key => /^[\w-]+\.mission-board$/.test(key) && state[key]?.['bot-replies'])
+  const data = keys.length === 1 && state[keys[0]]['bot-replies']
   const age = Date.now()-Number(data?.text)
   const old = boardReplies
   boardReplies = []

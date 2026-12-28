@@ -2,13 +2,11 @@ import {createHash} from 'node:crypto'
 import {questionDetails} from './model.mjs'
 import {unansweredChoices} from './panel/filter.js'
 import {cli} from './sources.mjs'
-import {homedir} from 'node:os'
-import {join} from 'node:path'
+import {pluginKey} from './rail/lifecycle.mjs'
 
-const file = join(import.meta.dirname,'任务看板.orcaboard')
-
-export function showBoard(run = cli) {
-  return run('local',['plugin','open','local.mission-board','--editor',file])
+export function showBoard(run = cli, key = pluginKey) {
+  if (!key) throw new Error('无法定位已安装的任务看板')
+  return run('local',['plugin','open',key,'--panel','board'])
 }
 
 export async function navigate(orca, task, child, run = cli) {
