@@ -341,6 +341,26 @@ test('已加载的配对 Bot 对话和关联事项按原标签定位',async()=>{
   }
 })
 
+test('共享 Bot 主会话的所有事项都定位同一标签，独立会话和其他 Bot 分开处理',async()=>{
+  const agents = ['thread','other'].map(orcaSessionId=>({...remote.agents[0],
+    workspace:'测试',orcaSessionId,worktreeId:'folder:peer-bot'}))
+  const shared = {...remote.items[0],links:[]}
+  const items = [
+    {...shared,uid:'older',lastActivityAt:now-1000},
+    {...shared,uid:'newer',status:'waiting',chat:{id:'orca_session_id:thread'}},
+    {...shared,uid:'independent',chat:{id:'other'}},
+    {...shared,uid:'mismatch',owner:{name:'其他',botId:'b'}}
+  ]
+  const feed = {...remote,bots:[{id:'a',name:'测试'},{id:'b',name:'其他'}],agents,items}
+  const {rows} = build({data:[feed],problems:[]},now)
+  const task = uid=>rows.find(row=>row.id==='peer/item/'+uid)
+  for (const [uid,session] of [['older','thread'],['newer','thread'],['independent','other']]) {
+    assert.deepEqual(await navigate(null,task(uid),null,assert.fail,(host,dest)=>[host,dest]),
+      ['peer',{kind:'chat',bot:'a',session,id:'folder:peer-bot'}])
+  }
+  assert.deepEqual(task('mismatch').jump,{kind:'chat',bot:'b',session:'thread'})
+})
+
 test('只有发起跳转的面板可领取一次，过期回执、并发点击和缺失工作区不会误报成功',async()=>{
   let exchange,signal,claim
   const panel = {id:'window-A',surface:'editor'}

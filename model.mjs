@@ -109,6 +109,23 @@ function hostRows(source, now, retained) {
   const chats = new Map((source.chats || []).map(c=>[c.id,c]))
   const endpoints = new Map(workers.filter(w=>w.endpoint?.startsWith('structured:'))
     .map(w=>[w.dispatch,sid(w.endpoint)]))
+  const uniqueAgents = new Map()
+  for (const a of agents) {
+    const key = sid(a.orcaSessionId) || a.paneKey
+    if (!key) continue
+    if (!uniqueAgents.has(key) || uniqueAgents.get(key).updatedAt < a.updatedAt) uniqueAgents.set(key,a)
+  }
+  // Several items can share a Bot tab. Only child activity needs a single parent.
+  function itemJump(bot,session,folder) {
+    if (!session) return folder?.jump || (bot ? {kind:'bot',bot} : null)
+    const jump = {kind:'chat',bot,session}
+    const agent = uniqueAgents.get(session)
+    if (agent?.kind==='chat' && sid(agent.orcaSessionId)===session && bot &&
+        botIds.get(agent.workspace)===bot && agent.worktreeId?.startsWith('folder:')) {
+      jump.id = agent.worktreeId
+    }
+    return jump
+  }
   const linked = new Map()
   const uniqueItems = new Map(items.map(item => [item.uid,item]))
   for (const item of uniqueItems.values()) {
@@ -124,8 +141,7 @@ function hostRows(source, now, retained) {
       id:host.id + '/item/' + item.uid, host:host.id, lane, at, owner, source:'bot',
       ...itemText(item,lane,owner), number:item.number,
       version:item.version, uid:item.uid, closedAt:item.closedAt, session, canReply:Boolean(session),
-      jump:session ? {kind:'chat',bot:item.owner.botId,session}
-        : folder?.jump || (item.owner.botId ? {kind:'bot',bot:item.owner.botId} : null),
+      jump:itemJump(item.owner.botId,session,folder),
       hint:({planned:'计划',waiting:'等待',needs_you:'需回复'})[item.status],
       schedule:lane==='waiting' ? nextStart(item,source.times,now) : null,
       question, choices:lane==='done' ? [] : question.choices,
@@ -147,12 +163,6 @@ function hostRows(source, now, retained) {
     }
   }
 
-  const uniqueAgents = new Map()
-  for (const a of agents) {
-    const key = sid(a.orcaSessionId) || a.paneKey
-    if (!key) continue
-    if (!uniqueAgents.has(key) || uniqueAgents.get(key).updatedAt < a.updatedAt) uniqueAgents.set(key,a)
-  }
   for (const [key,a] of uniqueAgents) {
     const space = byId.get(a.worktreeId)
     const lane = agentLanes[a.state]
@@ -177,9 +187,6 @@ function hostRows(source, now, retained) {
     }
     const native = lane==='done' ? nativeTurn(host,a,session) : undefined
     if (parent && (parent.lane !== 'done' || lane === 'done')) {
-      if (session===parent.session && isBot && jump?.kind==='chat' && parent.jump?.bot===jump.bot) {
-        parent.jump = jump
-      }
       if (parent.lane==='done' && session===parent.session && a.kind==='chat') {
         parent.native = native
         // A follow-up can finish after the Bot closed the original item.

@@ -51,7 +51,7 @@ Orca 1.4.324 的活动栏适配器每 5 秒以及计数变化时核对本机已�
 ### 从 GitHub 安装
 
 ```sh
-orca plugin install tonyjianchina/orca-mission-board@v1.4.10 --json
+orca plugin install tonyjianchina/orca-mission-board@v1.4.11 --json
 ```
 
 首次安装时请核对发布者、来源、可信工作进程和工作区读写权限。插件沿用原来的活动栏适配方式，会尝试修改 Orca.app 的活动栏脚本，备份与恢复方法见下文。只想使用看板时也可以通过左下角计数或命令进入。
@@ -73,7 +73,7 @@ export ORCA_BOARD_BUILD_DEPS="$(mktemp -d)"
 cp native/package*.json "$ORCA_BOARD_BUILD_DEPS/"
 npm ci --prefix "$ORCA_BOARD_BUILD_DEPS" --ignore-scripts --no-audit --no-fund
 node native/build.mjs --markdown-only
-orca plugin check .orca/releases/1.4.10 --json
+orca plugin check .orca/releases/1.4.11 --json
 ```
 
 ### 活动栏入口
