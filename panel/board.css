@@ -310,6 +310,9 @@ textarea {display:block;width:100%;margin:7px 0;padding:8px 10px;resize:vertical
   background:var(--canvas);color:var(--copy);line-height:1.72}
 #drawer>.sheet>details>div .markdown :not(pre)>code {background:var(--bg)}
 #drawer>.sheet>details>div .markdown-table th {background:var(--bg)}
+/* Restore Markdown markers: the native card stylesheet ships without list styles. */
+#drawer .markdown :is(ul,ol) {list-style-type:revert;list-style-position:revert}
+#drawer .markdown th {background:var(--bg)}
 #drawer #context details {padding:0}
 #children:not(:empty) {border-top:1px solid var(--hair);padding-top:14px}
 #children h3 {margin:0;font-size:12.5px;color:var(--sub)}
