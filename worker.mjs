@@ -1,5 +1,6 @@
 import {readBridge,completionState} from './read-state.mjs'
-import {collector,agentMessage,expandDetail} from './sources.mjs'
+import {collector} from './sources.mjs'
+import {openTaskFile,taskDescription} from './task-files.mjs'
 import {build,summary,badge,syncReplies} from './model.mjs'
 import {navigate,pairedNavigation,replyHandler,showBoard} from './actions.mjs'
 import {markdownService} from './native/client.mjs'
@@ -133,14 +134,8 @@ export default function activate(orca) {
   })
   orca.panels.handle('detail',async input=>{
     const row = find(input)
-    // Agent results arrive as a 200-character preview with newlines removed,
-    // which turns Markdown tables into one broken line. Replace that preview
-    // with the full last message so the sidebar can render it.
-    let detail = row.detail || ''
-    if (row.session && detail && (row.agent || detail.split('\n\n').at(-1).length>=40)) {
-      detail = expandDetail(detail, await agentMessage(row.host,row.session))
-    }
-    return {lane:row.lane,detail:detail.slice(0,20000),criteria:row.criteria || '',
+    const description = await taskDescription(row)
+    return {lane:row.lane,...description,criteria:row.criteria || '',
       urls:row.urls || [],images:imageInfo(row.question),askedAt:row.question?.askedAt || null,
       event:row.question?.event || null,actor:row.question?.actor?.kind || null,
       hasHistory:row.host==='local' && !!row.uid && !row.question?.event,
@@ -149,6 +144,7 @@ export default function activate(orca) {
       choices:row.choices || [],version:row.version ?? null,at:row.at ?? null,
       target:row.jump?.kind || null,children:(row.children || []).map(c=>({title:c.title,lane:c.lane,workspace:c.workspace || '',jump:!!c.jump}))}
   })
+  orca.panels.handle('openTaskFile',input=>openTaskFile(find(input),input))
   orca.panels.handle('illustration',async input=>{
     const row = find(input)
     if (row.question?.revision!==input.revision) return null

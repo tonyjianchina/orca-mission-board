@@ -221,7 +221,9 @@ kbd {font-family:inherit;font-size:11px;font-weight:500;color:var(--sub);backgro
 .sheet {flex:1;min-height:0;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;padding:20px var(--pad) 32px}
 #title {font-size:clamp(18px,1.5vw,21px);font-weight:680;letter-spacing:-.012em;line-height:1.38;margin:0 0 6px;user-select:text}
 #meta {line-height:1.6}
-#drawer a {color:var(--link);text-decoration:underline;text-underline-offset:3px;
+#drawer button.task-file {display:inline;background:none;border:0;padding:0;margin:0;
+  font:inherit;white-space:normal;text-align:inherit;cursor:pointer;user-select:text}
+#drawer a,#drawer button.task-file {color:var(--link);text-decoration:underline;text-underline-offset:3px;
   text-decoration-color:color-mix(in srgb,currentColor 48%,transparent);overflow-wrap:anywhere}
 #drawer a:hover {text-decoration-color:currentColor}
 #links:not(:empty),#media:not(:empty) {margin:14px 0}

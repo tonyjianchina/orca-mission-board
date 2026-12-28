@@ -10,29 +10,51 @@ export function detailDocuments(renderDocument) {
     roots.delete(host)
     unmount?.()
   }
-  function show(host,text) {
+  function show(host,text,decorate) {
     dispose(host)
     host.classList.remove('markdown')
     host.replaceChildren()
     if (!text) return
-    if (!renderDocument) return renderMarkdown(text,host)
+    function plain() {
+      renderMarkdown(text,host)
+      decorate?.(host)
+    }
+    if (!renderDocument) return plain()
     const content = el('div','chat-document')
     host.append(content)
     function fallback() {
       // Late errors must never replace the next selection or a newer note.
       if (content.parentNode!==host || !roots.has(host)) return
       dispose(host)
-      renderMarkdown(text,host)
+      plain()
     }
     try {
-      const unmount = renderDocument(content,text,()=>queueMicrotask(fallback))
+      const unmount = renderDocument(content,text,()=>queueMicrotask(fallback),decorate)
+      decorate?.(content)
       roots.set(host,unmount)
     } catch {
-      renderMarkdown(text,host)
+      plain()
     }
   }
   function clear() {
     for (const host of roots.keys()) dispose(host)
   }
   return {show,clear}
+}
+
+// Keep file activation separate from external URLs. Never navigate to file://.
+export function linkTaskFiles(node,files,open) {
+  if (!files?.length) return
+  for (const code of node.querySelectorAll('code')) {
+    const file = code.textContent
+    if (!files.includes(file) || code.closest('pre,a,button,[data-native-chat-code-block]') || code.childElementCount) continue
+    const link = el('button','task-file',file)
+    link.type = 'button'
+    link.setAttribute('role','link')
+    link.title = '在原工作区打开 '+file
+    link.onclick = event=>{
+      if (event.isTrusted) open(file,link)
+    }
+    code.replaceChildren(link)
+  }
 }

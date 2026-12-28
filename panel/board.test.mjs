@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {setImmediate as tick} from 'node:timers/promises'
+import {setTimeout as delay} from 'node:timers/promises'
 import {JSDOM} from 'jsdom'
 import {summary} from '../model.mjs'
 
@@ -34,8 +34,13 @@ test('详情过期后仍按最新目标跳转，旧回复和关联任务保持�
   }}
   await import('./board.js')
   const $ = id=>document.getElementById(id)
-  document.querySelector('.card .title').click()
-  await tick()
+  // Opening a detail waits on a dynamic module import, not just the next tick.
+  async function openCard() {
+    document.querySelector('.card .title').click()
+    for (let i=0;i<200 && $('context').textContent==='正在读取…';i++) await delay(5)
+    assert.notEqual($('context').textContent,'正在读取…')
+  }
+  await openCard()
   $('reply').value = '草稿'
   $('reply').oninput()
   assert.equal($('send').disabled,false)
@@ -51,8 +56,7 @@ test('详情过期后仍按最新目标跳转，旧回复和关联任务保持�
   await $('jump').onclick()
   assert.deepEqual(jumps,[{id:row.id,tickets:true}])
 
-  document.querySelector('.card .title').click()
-  await tick()
+  await openCard()
   assert.match($('context').textContent,/任务已变化/)
   assert.equal($('jump').hidden,false)
   assert.equal($('jump').textContent,'配对主机 · 原会话 ↗')

@@ -4,7 +4,7 @@ import {navigation} from './navigation.js'
 import {setupSidebars} from './sidebar.js'
 import {handleLinks,linkedText,webAddress} from './rich-text.js'
 import {clearImages,displayImages,previewImages} from './images.js'
-import {detailDocuments} from './documents.js'
+import {detailDocuments,linkTaskFiles} from './documents.js'
 
 const views = {status:{...initial,mode:'status'},group:{...initial}}
 let state = views.group
@@ -557,7 +557,9 @@ function displayDetail(r,data,native) {
   $('compose').dataset.number = replyCount ? replyCount+1 : ''
   $('reply').placeholder = replyCount ? '其他…' : '写下你的回复…'
   const description = data.detail || (r.context!==data.context ? r.context : '')
-  documents.show($('description'),description)
+  documents.show($('description'),description,node=>linkTaskFiles(node,data.files,(file,button)=>{
+    if (detail===data) return action('openTaskFile',{id:r.id,at:data.at,file},button)
+  }))
   $('background').hidden = !description
   $('background').open = !data.choices.length
   documents.show($('criteria'),data.criteria)

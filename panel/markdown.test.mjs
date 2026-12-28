@@ -223,3 +223,29 @@ test('任务描述中原生和兜底表格均随正文宽度换行，长键名�
     renderer.clear()
   }
 })
+
+test('任务文件仅在行内代码可打开，异步原生渲染后仍保留链接',async()=>{
+  const {linkTaskFiles} = await import('./documents.js')
+  const {renderDocument} = await import('./native-detail.js')
+  const host = document.createElement('div')
+  const file = '记录/年度报告.md'
+  const label = '`'+file+'`'
+  const ready = node=>linkTaskFiles(node,[file],()=>assert.fail('合成事件不能打开文件'))
+  window.orca = {plugin:{request:async (_,input)=>input.text===null ? 'p{}' :
+    '<div class="native-chat-markdown"><code>'+file+'</code><pre><code>'+file+'</code></pre></div>'}}
+  globalThis.CSSStyleSheet = class { replaceSync() {} }
+  const docs = detailDocuments(renderDocument)
+  docs.show(host,label+' 和 `缺失.md` ['+label+'](https://example.org)\n\n```\n'+file+'\n```',ready)
+  function check() {
+    assert.equal(host.querySelectorAll('.task-file').length,1)
+    assert.equal(host.querySelector('.task-file').textContent,file)
+    host.querySelector('.task-file').click()
+  }
+  check()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.ok(host.querySelector('.native-chat-markdown'))
+  check()
+  docs.clear()
+  delete window.orca
+  delete globalThis.CSSStyleSheet
+})

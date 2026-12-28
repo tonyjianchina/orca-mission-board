@@ -86,7 +86,7 @@ async function interact(event) {
   }
 }
 
-export function renderDocument(node,text,onError) {
+export function renderDocument(node,text,onError,decorate) {
   let disposed = false
   // Keep the detail readable during a cold build and across client upgrades.
   renderMarkdown(text,node)
@@ -98,6 +98,7 @@ export function renderDocument(node,text,onError) {
     if (typeof html!=='string') throw Error('原生正文不可用')
     node.replaceChildren(nativeFragment(html))
     node.classList.remove('markdown')
+    decorate?.(node)
     node.addEventListener('click',interact)
   }).catch(()=>{if (!disposed) onError()})
   return ()=>{
