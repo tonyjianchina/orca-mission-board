@@ -17,7 +17,11 @@ class MacClone(unittest.TestCase):
     def test_migration_revoke_restore(self):
         source=Build(Path(os.environ.get('BOARD_TEST_APP',APP)))
         self.assertTrue(qualified(source))
-        self.assertEqual(source.classify({}),'recorded-installed')
+        # A signed release starts clean. A previously customized source may
+        # carry grouping alone or a known installation of the old bridge.
+        expected=('factory' if source.raw==source.factory else
+                  'grouped-base' if source.raw==source.base else 'recorded-installed')
+        self.assertEqual(source.classify({}),expected)
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp).resolve()
             app=root/'Orca.app'
@@ -27,6 +31,8 @@ class MacClone(unittest.TestCase):
                 pluginVersion='1.7.0',pluginContentHash='isolated',installedAt=1,machineId='lab',
                 publisher='lab',sourceKind='git',sourceOrigin='repo',policyVersion=1,capabilityHash='test'))
             before=action(lab,'audit')
+            self.assertEqual(before['state'],expected)
+            self.assertEqual(before['hash'],source.hash)
             self.assertFalse(before['active'])
             self.assertFalse(lab.root.exists())
             installed=action(lab,'enable-auto',before['hash'],dict(confirm=True,panels=['editor'],
