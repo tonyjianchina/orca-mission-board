@@ -147,6 +147,50 @@ test('native picker failure leaves the draft intact and the original reply usabl
   assert.ok($('modelOptions').hidden)
 })
 
+test('a failed Bot switch stays visible across automatic model reads and clears on explicit refresh',async t=>{
+  const {$,api,render,open,calls}=setup(t,{
+    pickModel:()=>selection,
+    switchModel:()=>{throw Error('目标 Agent 不可用')}
+  })
+  render()
+  await tick()
+  $('reply').value='draft'
+  await open()
+  api.update(row,data,false,true,2)
+  await $('modelApply').onclick(trusted)
+  assert.equal(api.busy(),false)
+  assert.equal($('modelOptions').hidden,false)
+  assert.equal($('modelStatus').textContent,'目标 Agent 不可用')
+  api.update(row,data,false,true,3)
+  await tick()
+  await api.changed(row.id)
+  await tick()
+  assert.equal($('modelOptions').hidden,false)
+  assert.equal($('modelStatus').textContent,'目标 Agent 不可用')
+  assert.match($('modelTrigger').textContent,/Model A/)
+  assert.equal(calls.filter(c=>c.name==='switchModel').length,1)
+  assert.equal($('reply').value,'draft')
+  await $('modelRefresh').onclick()
+  assert.equal($('modelOptions').hidden,true)
+  assert.equal($('reply').value,'draft')
+})
+
+test('a successful background read clears a transient read error',async t=>{
+  let offline=true
+  const {$,api,render}=setup(t,{modelState:()=>{
+    if (offline) throw Error('offline')
+    return state
+  }})
+  render()
+  await tick()
+  assert.equal($('modelStatus').textContent,'offline')
+  offline=false
+  api.changed(row.id)
+  await tick()
+  assert.match($('modelTrigger').textContent,/Model A/)
+  assert.ok($('modelOptions').hidden)
+})
+
 test('compact other-answer row uses its footer and an incompatible bridge has no trigger',async t=>{
   const {$,api,render,calls}=setup(t)
   api.update(row,data,false,false,0)

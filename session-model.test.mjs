@@ -199,7 +199,8 @@ test('a stale cross-agent catalog cannot authorize a missing or unavailable mode
     const state=await h.state()
     assert.equal((await h.pick(state)).agent,'other')
     config.targetListing=targetListing
-    await assert.rejects(h.apply(state,{agent:'other',model:'c'}),/已变化/)
+    const expected=targetListing.models?/已变化/:/^目标 Agent 的模型目录不可用，未切换。请检查账号或连接后重试。$/
+    await assert.rejects(h.apply(state,{agent:'other',model:'c'}),{message:expected})
     assert.ok(!h.calls.some(c=>c.method.includes('.set')))
   }
 })

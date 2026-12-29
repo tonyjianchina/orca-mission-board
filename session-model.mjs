@@ -54,8 +54,10 @@ async function checkAgent(run,host,worktree,choice) {
   const [installed,rows]=await Promise.all([run(host,['agent','installed',...flags]),
     run(host,['agent','models',...flags],25000)]).catch(()=>{throw Error(unavailable)})
   const row=Array.isArray(rows) && rows.find(r=>r.agent===choice.agent)
-  if (!installed?.agents?.some(a=>a.id===choice.agent) || !row || row.error || row.unavailable ||
-      row.origin==='unknown' || !supports(row.models,choice)) throw Error(changed)
+  if (!installed?.agents?.some(a=>a.id===choice.agent) || !row) throw Error(changed)
+  if (row.error || row.unavailable || row.origin==='unknown')
+    throw Error('目标 Agent 的模型目录不可用，未切换。请检查账号或连接后重试。')
+  if (!supports(row.models,choice)) throw Error(changed)
   return row.models.find(m=>m.id===choice.model)
 }
 

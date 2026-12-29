@@ -22,7 +22,8 @@ export function modelSwitcher(request,sync) {
     return true
   }
   function render() {
-    const {state,loading,choosing,writing,error,pending}=context
+    const {state,loading,choosing,writing,pending}=context
+    const error=context.actionError || context.readError
     const current=state?.staged || state
     const fast=current?.serviceTier==='priority' || current?.fastMode==='true'
     const name=current?.label || current?.model || t('默认')
@@ -47,20 +48,24 @@ export function modelSwitcher(request,sync) {
       pending?pending.agent+' · '+pending.model+' — '+t('切换主会话会更改 Bot 默认 Agent，影响新会话、自动化和群组。'):
       t('发送后由 Orca 执行切换，以原会话为准。'))
   }
-  async function load(c) {
+  async function load(c,automatic=false) {
     if (!c || c.loading || c.choosing || c.writing) return
     c.loading=true
-    c.error=''
+    // Background reads must not dismiss a failed change before it can be
+    // read. Clear it on a new selection or an explicit refresh.
+    if (!automatic) c.actionError=''
+    c.readError=''
     c.pending=null
     render()
     try {
       const state=await request('modelState',c.input)
       if (context!==c) return
       c.state=state
+      if (state && !state.unconfirmed && c.actionError===t('切换结果待核对，请刷新模型或查看原会话')) c.actionError=''
       if (state) c.expected=c.applied || state.staged?state.modelRevision:null
       trigger.hidden=!state
     } catch (error) {
-      c.error=error.message
+      c.readError=error.message
       c.state=null
     } finally {
       c.loading=false
@@ -72,7 +77,7 @@ export function modelSwitcher(request,sync) {
   async function commit(c,change) {
     c.pending=null
     c.writing=true
-    c.error=''
+    c.actionError=''
     render()
     sync()
     try {
@@ -88,7 +93,7 @@ export function modelSwitcher(request,sync) {
       c.writing=false
       c.reconciling=true
       await load(c)
-      c.error=error.message
+      c.actionError=error.message
     } finally {
       c.writing=c.reconciling=false
       if (context===c) {render();sync()}
@@ -103,7 +108,7 @@ export function modelSwitcher(request,sync) {
     const {right,top,bottom}=trigger.getBoundingClientRect()
     const anchor={right,top,bottom,width:window.innerWidth}
     c.choosing=true
-    c.error=''
+    c.actionError=''
     render()
     sync()
     try {
@@ -121,7 +126,7 @@ export function modelSwitcher(request,sync) {
       if (context!==c) return
       c.choosing=false
       await load(c)
-      c.error=error.message
+      c.actionError=error.message
     } finally {
       c.choosing=false
       if (context===c) {
@@ -157,9 +162,9 @@ export function modelSwitcher(request,sync) {
       context={data,at,input:{id:row.id,at:row.at,version:data.version,revision:data.revision,
         ...(row.roundId ? {roundId:row.roundId} : {})}}
       void load(context)
-    } else if (context?.state && context.at!==at && !context.pending && !context.choosing && !context.writing && !blocked) {
+    } else if (context?.state && context.at!==at && !context.pending && !context.choosing && !context.writing && !context.reconciling && !blocked) {
       context.at=at
-      void load(context)
+      void load(context,true)
     } else if (context) render()
   }
   return {update,reset,close,
@@ -167,5 +172,5 @@ export function modelSwitcher(request,sync) {
     revision:()=>context?.expected || null,
     blocked:message=>['当前会话正在发送或切换模型，请稍后重试','会话或模型已变化，请刷新后重试','会话状态已变化，请在原会话中核对',
       '切换结果待核对，请刷新模型或查看原会话','暂时无法读取模型，请检查会话连接后重试'].some(s=>t(s)===message),
-    changed:id=>{if (context?.input.id===id) void load(context)}}
+    changed:id=>{if (context?.input.id===id) void load(context,true)}}
 }

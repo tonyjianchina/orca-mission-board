@@ -54,6 +54,7 @@ const messages = {
   "取消待切换": "Cancel switch",
   "确认切换": "Confirm switch",
   "当前会话正在发送或切换模型，请稍后重试": "A reply or model change is in progress. Try again shortly.",
+  "目标 Agent 的模型目录不可用，未切换。请检查账号或连接后重试。": "Couldn’t switch agents because the target model list is unavailable. Check your account or connection and try again.",
   "会话或模型已变化，请刷新后重试": "The chat or model changed. Refresh and try again.",
   "切换结果待核对，请刷新模型或查看原会话": "Change unconfirmed. Refresh the model or check the original chat.",
   "暂时无法读取模型，请检查会话连接后重试": "Model unavailable. Check the chat connection and try again.",
