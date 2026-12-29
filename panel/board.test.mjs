@@ -5,7 +5,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {JSDOM} from 'jsdom'
 import {summary} from '../model.mjs'
 
-test('详情过期后仍按最新目标跳转，旧回复和关联任务保持锁定',async t=>{
+test('刷新时保留未变的卡片与焦点，详情过期后仍按最新目标跳转并锁定旧回复',async t=>{
   const {window} = new JSDOM(readFileSync(new URL('./index.html',import.meta.url),'utf8'),{pretendToBeVisual:true})
   const {document,Option} = window
   const matchMedia = ()=>({matches:false,addEventListener(){}})
@@ -26,11 +26,12 @@ test('详情过期后仍按最新目标跳转，旧回复和关联任务保持�
   const jumps = []
   const copies = []
   const visibility = []
+  const problems = []
   window.orca = {plugin:{
     on:(name,fn)=>events.set(name,fn),
     async request(name,input) {
       if (name==='visibility') visibility.push(input)
-      if (name==='snapshot') return summary({hosts:[host],rows:[row],at:Date.now(),problems:[]},{[row.id]:row.at})
+      if (name==='snapshot') return summary({hosts:[host],rows:[row],at:Date.now(),problems},{[row.id]:row.at})
       if (name==='detail') return detail
       if (name==='copySession') { copies.push(input.link); return true }
       if (name==='jump') jumps.push(input)
@@ -44,6 +45,31 @@ test('详情过期后仍按最新目标跳转，旧回复和关联任务保持�
   assert.deepEqual(visibility,[true,false,true])
   await delay(0)
   const $ = id=>document.getElementById(id)
+  // A visible board polls every four seconds, including when nothing
+  // changed. A press or a keyboard action can straddle that completion.
+  const title=document.querySelector('.card .title')
+  const direct=document.querySelector('.card .go')
+  const lane=document.querySelector('.lane.done .lane-title')
+  assert.ok(title && direct && lane)
+  title.focus()
+  const lostFocus=[]
+  title.addEventListener('blur',()=>lostFocus.push('blur'))
+  await events.get('updated')()
+  assert.equal(document.querySelector('.card .title')===title,true,'unchanged refresh replaced the current card')
+  assert.equal(document.querySelector('.card .go')===direct,true)
+  assert.equal(document.querySelector('.lane.done .lane-title')===lane,true)
+  assert.equal(document.activeElement===title,true)
+  assert.deepEqual(lostFocus,[])
+
+  const clock=t.mock.method(Date,'now',()=>row.at+65_000)
+  await events.get('updated')()
+  assert.equal(document.querySelector('.card time').textContent,'1分')
+  assert.equal(document.querySelector('.card .title')===title,true)
+  clock.mock.restore()
+  row.title='更新后的卡片'
+  await events.get('updated')()
+  assert.equal(document.querySelector('.card .title').textContent,row.title)
+  assert.equal(title.isConnected,false)
   // Opening a detail waits on a dynamic module import, not just the next tick.
   async function openCard() {
     document.querySelector('.card .title').click()
@@ -53,6 +79,20 @@ test('详情过期后仍按最新目标跳转，旧回复和关联任务保持�
   await openCard()
   $('reply').value = '草稿'
   $('reply').oninput()
+  assert.equal($('send').disabled,false)
+
+  // Connectivity can change independently of the task list.
+  const stillOpen=document.querySelector('.card .title')
+  problems.push({label:'来源',code:'offline'})
+  await events.get('updated')()
+  assert.equal(document.querySelector('.card .title')===stillOpen,true)
+  assert.equal($('reply').readOnly,true)
+  assert.equal($('send').disabled,true)
+  assert.match($('issues').textContent,/offline/)
+  problems.length=0
+  await events.get('updated')()
+  assert.equal($('issues').hidden,true)
+  assert.equal($('reply').value,'草稿')
   assert.equal($('send').disabled,false)
 
   row.at++

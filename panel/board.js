@@ -184,7 +184,10 @@ function card(r) {
   title.setAttribute('aria-label',(unread?t('未读 · '):'')+r.title)
   if (unread) title.prepend(el('i','bell'))
   const date = el('time','',relative(r.at))
-  if (r.at) date.title = (start?t('最近更新 '):'')+fullTime(r.at)
+  if (r.at) {
+    date.dataset.relativeAt = r.at
+    date.title = (start?t('最近更新 '):'')+fullTime(r.at)
+  }
   const parts = []
   const chip = el('span','host',host.short)
   chip.title = host.name
@@ -270,8 +273,7 @@ function health() {
   $('issues').textContent = errors.join('\n')
   $('issues').hidden = !errors.length
 }
-function render() {
-  if (!board) return
+function renderList() {
   hosts = new Map(board.hosts.map(h=>[h.id,{...h,short:h.id==='local'?t('本机'):h.name}]))
   if (state.host!=='all' && !hosts.has(state.host)) state.host='all'
   const scope = directoryFor(board,state)
@@ -292,6 +294,23 @@ function render() {
   if (expanded && !$('quiet').hidden) $('board').append(group({lane:'quiet',title:lanes.quiet,rows:quiet}))
   if (prior) cardFor(prior)?.querySelector('.'+focused.className)?.focus({preventScroll:true})
   if (heading) grid.querySelector('.'+heading+' .lane-title')?.focus({preventScroll:true})
+}
+
+// A refresh may finish between pointer down and click. Preserve the controls
+// when the feed and filters match, even as the clock and diagnostics advance.
+let renderedList
+function render() {
+  if (!board) return
+  const key = JSON.stringify([board.hosts,board.rows,state,reading.map(r=>[r.id,r.at]),new Date().toDateString()])
+  if (key!==renderedList) {
+    renderList()
+    renderedList = key
+  } else {
+    for (const stamp of $('board').querySelectorAll('time[data-relative-at]')) {
+      const label = relative(Number(stamp.dataset.relativeAt))
+      if (label!==stamp.textContent) stamp.textContent = label
+    }
+  }
   $('updated').textContent = english ? 'Updated '+time(board.at) : time(board.at)+' 更新'
   health()
   syncDetail()
