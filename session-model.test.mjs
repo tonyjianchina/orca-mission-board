@@ -37,7 +37,7 @@ test('native canonical envelope vectors use the current session and a real fence
 })
 
 function harness(config={}) {
-  const handlers={},calls=[],commands=[]
+  const handlers={},calls=[],commands=[],opened=[]
   const live={sessionId:'after-clear',agent:'codex',model:'a',effort:'low',latestPrompt:'must not escape'}
   const runtime=compiled({
     __mbPane:key=>key===place.paneKey?live.sessionId:null,
@@ -45,7 +45,7 @@ function harness(config={}) {
       getSnapshot:()=>new Map([[live.sessionId,live]])}),
     __mbRpc:async (host,method,params)=>{
       calls.push(structuredClone({host,method,params}))
-      if (method==='agentSession.options') return {current:{model:live.model,effort:live.effort},models:config.minimal?[{id:live.model}]:currentModels}
+      if (method==='agentSession.options') return {current:{model:live.model,effort:live.effort,serviceTier:live.serviceTier,fastMode:live.fastMode},models:config.minimal?[{id:live.model}]:config.models||currentModels}
       if (method==='agentSession.history') return {ok:true,page:{fence:config.noFence?undefined:8,items:['private']}}
       if (method==='agentSession.modelCatalog') return params.agent==='codex'?{models:currentModels}:{}
       if (config.mutate) return config.mutate(live,params)
@@ -55,14 +55,17 @@ function harness(config={}) {
       return {ok:true}
     }
   })
-  const rail={status:async()=>({active:true,bridgeGen:generation,capabilities:{modelBridge:true}}),
+  const rail={status:async()=>({active:true,bridgeGen:generation,capabilities:{nativePicker:true}}),
     windows:{usable:(_,gen)=>!gen || gen===generation,update:async()=>({ready:true})}}
   const orca={panels:{handle:(k,fn)=>handlers[k]=fn}}
   async function drain() {
     const ctx={panel}
     const reply=await handlers.bridgeHello({generation},ctx)
     for (const job of reply.models || []) {
-      const output=await runtime(job,()=>true)
+      const output=await runtime(job,()=>true,async request=>{
+        opened.push(request)
+        return {pick:config.pick??null}
+      })
       handlers.completeModel({token:job.token,generation,...output},ctx)
     }
   }
@@ -83,7 +86,8 @@ function harness(config={}) {
   const reply=replyHandler(run,new Map(),lock,models.verify)
   const state=()=>models.state(task,input,panel)
   const apply=(value,change)=>models.apply(task,{...input,modelRevision:value.modelRevision,...change},panel)
-  return {bridge,handlers,runtime,models,reply,live,calls,commands,state,apply,lock}
+  const pick=(state,extra={})=>models.pick(task,{...input,modelRevision:state.modelRevision,...extra},panel)
+  return {bridge,handlers,runtime,models,reply,live,calls,commands,state,apply,lock,pick,opened}
 }
 
 test('actual minified bridge, paired /clear, both options, and CLI admission stay on the same chat',async()=>{
@@ -108,14 +112,11 @@ test('actual minified bridge, paired /clear, both options, and CLI admission sta
 })
 
 test('cross-agent staging, owner Home confirmation, chat-only catalog and explicit cancellation',async()=>{
-  const h=harness({chats:[{id:'root',home:true,homeOf:'owner'}]})
-  const before=await h.state()
-  const catalog=await h.models.choices(task,input,panel)
-  assert.equal(catalog.home,true)
-  assert.deepEqual(catalog.agents.map(a=>a.id),['codex','other'])
-  const listing=h.commands.find(c=>c.args[1]==='models')
-  assert.ok(!listing.args.includes('--agent') && listing.timeout>20000)
   const change={agent:'other',model:'c',effort:'max'}
+  const h=harness({chats:[{id:'root',home:true,homeOf:'owner'}],pick:change})
+  const before=await h.state()
+  assert.deepEqual(await h.pick(before),{...change,home:true})
+  assert.equal(h.commands.some(c=>c.args[1]==='models'),false)
   await assert.rejects(h.apply(before,change),/确认更改 Bot/)
   assert.equal(h.live.stagedTargetSelection,undefined)
   const acknowledged=await h.apply(before,{...change,confirmHome:true})
@@ -126,7 +127,8 @@ test('cross-agent staging, owner Home confirmation, chat-only catalog and explic
   assert.equal(cancelled.staged,null)
   assert.equal(h.live.stagedTargetSelection,null)
   const checks=h.commands.filter(c=>c.args[1]==='models')
-  assert.equal(checks.length,3)
+  assert.equal(checks.length,2)
+  assert.ok(checks.every(c=>c.timeout>20000))
   for (const c of checks) assert.deepEqual(c.args,['agent','models','--worktree','id:folder:1'])
   assert.ok(!h.calls.some(c=>c.method==='agentSession.modelCatalog'))
   assert.equal(h.commands.filter(c=>c.args[1]==='send').length,0)
@@ -136,32 +138,66 @@ test('when options has no effort levels the native catalog enables an effort-onl
   const h=harness({minimal:true})
   h.live.model='b'
   const state=await h.state()
-  assert.equal(state.models[0].efforts.length,0)
-  const full=await h.models.available(task,input,panel)
-  assert.equal(full.models[1].efforts[0].value,'high')
+  assert.equal('models' in state,false)
   const result=await h.apply(state,{agent:'codex',model:'b',effort:'high'})
   assert.equal(result.effort,'high')
   assert.deepEqual(h.calls.filter(c=>c.method.includes('.set')).map(c=>c.params.key),['effort'])
 })
 
-test('parallel menu listings share only the in-flight lookup, never a subsequent read or write',async()=>{
+test('the native picker uses the verified host, worktree, live session and staged draft',async()=>{
   const h=harness()
-  const lookups=()=>h.commands.filter(c=>c.args[1]==='show')
-  await Promise.all([h.models.available(task,input,panel),h.models.choices(task,input,panel)])
-  assert.equal(lookups().length,1)
-  const state=await h.state()
-  assert.equal(lookups().length,2)
-  await h.apply(state,{agent:'codex',model:'b'})
-  assert.equal(lookups().length,4)
+  h.live.serviceTier='priority'
+  const before=await h.state()
+  const anchor={right:110,top:37,bottom:65,width:320}
+  assert.equal(await h.pick(before,{host:'local',worktreeId:'other',anchor}),null)
+  const [request]=h.opened
+  assert.equal(request.host,'peer')
+  assert.equal(request.worktreeId,'folder:1')
+  assert.equal(request.sessionId,'after-clear')
+  assert.deepEqual(request.anchor,anchor)
+  assert.deepEqual(request.value,{agent:'codex',surface:'chat',choices:{model:'a',options:{effort:'low',serviceTier:'priority'}}})
+  assert.equal(h.commands.some(c=>c.args[1]==='models'||c.args[1]==='installed'),false)
+  h.live.stagedTargetSelection={agent:'other',options:{model:'c',effort:'max',permissions:'must not escape'}}
+  await assert.rejects(h.pick(before),/已变化/)
+  assert.equal(h.opened.length,1)
+  await h.pick(await h.state())
+  assert.equal(h.opened[1].agent,'codex')
+  assert.deepEqual(h.opened[1].value,{agent:'other',surface:'chat',choices:{model:'c',options:{effort:'max'}}})
+  assert.ok(!h.calls.some(c=>c.method.includes('.set')))
+})
+
+test('Fast uses the native tier or boolean and never authorizes an unsupported option',async()=>{
+  const models=[{...currentModels[0],serviceTiers:[{value:'priority'}],supportsFastMode:true},
+    {...currentModels[1],supportsFastMode:true}]
+  const h=harness({models,pick:{agent:'codex',model:'a',serviceTier:'priority',permissionMode:'full-access',arguments:'ignore'}})
+  h.live.serviceTier='default'
+  const before=await h.state()
+  const choice=await h.pick(before)
+  assert.deepEqual(choice,{agent:'codex',model:'a',serviceTier:'priority',home:false})
+  const fast=await h.apply(before,choice)
+  assert.equal(fast.serviceTier,'priority')
+  assert.notEqual(fast.modelRevision,before.modelRevision)
+  assert.equal(await h.pick(fast),null)
+  await assert.rejects(h.apply(before,choice),/已变化/)
+  for (const patch of [{fastMode:'true'},{serviceTier:'invalid'},{fastMode:'false',serviceTier:'default'}])
+    await assert.rejects(h.apply(fast,{agent:'codex',model:'a',...patch}),/已变化/)
+  await h.apply(fast,{agent:'codex',model:'a',serviceTier:'default'})
+  delete h.live.serviceTier
+  h.live.model='b'
+  h.live.fastMode=true
+  const off=await h.apply(await h.state(),{agent:'codex',model:'b',fastMode:'false'})
+  assert.equal(off.fastMode,'false')
+  const writes=h.calls.filter(c=>c.method==='agentSession.setOption')
+  assert.deepEqual(writes.map(w=>[w.params.key,w.params.value]),[['serviceTier','priority'],['serviceTier','default'],['fastMode',false]])
 })
 
 test('a stale cross-agent catalog cannot authorize a missing or unavailable model',async()=>{
   for (const targetListing of [{models:[]},{origin:'unknown'},{unavailable:{reason:'notSignedIn'}},
     {error:{code:'model_catalog_unavailable'}}]) {
-    const config={}
+    const config={pick:{agent:'other',model:'c'}}
     const h=harness(config)
     const state=await h.state()
-    assert.equal((await h.models.choices(task,input,panel)).agents.length,2)
+    assert.equal((await h.pick(state)).agent,'other')
     config.targetListing=targetListing
     await assert.rejects(h.apply(state,{agent:'other',model:'c'}),/已变化/)
     assert.ok(!h.calls.some(c=>c.method.includes('.set')))

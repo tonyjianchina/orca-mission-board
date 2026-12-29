@@ -62,14 +62,20 @@ test('English UI, one explicit confirmation and optional undo',async t=>{
   assert.ok(!$('railAuto').hidden)
   if ($('railOffer').hidden) $('railToggle').click()
   const legacy={...once,active:true,capabilities:{navigationBridge:true}}
+  display({...legacy,version:'1.4.324'})
+  assert.ok($('railOnce').hidden)
+  assert.match($('railNote').textContent,/does not support model switching/)
+  display({...once,version:'1.4.324'})
+  assert.doesNotMatch($('railNote').textContent,/Compatible builds also support/)
+  assert.ok(!$('railConfirm').hidden)
   display(legacy)
   assert.ok(!$('railOnce').hidden && $('railOnce').classList.contains('primary'))
   assert.match($('railOnce').textContent,/Update to enable model switching/)
   assert.equal($('railAuto').classList.contains('primary'),false)
   await $('railOnce').onclick()
   assert.deepEqual(calls[4],['railChange',{action:'upgrade',confirm:true,hash:'X',generation:2}])
-  for (const patch of [{disabled:true},...([true,false].map(modelBridge=>({
-    capabilities:{navigationBridge:true,modelBridge}})))]) {
+  for (const patch of [{disabled:true},...([true,false].map(nativePicker=>({
+    capabilities:{navigationBridge:true,nativePicker}})))]) {
     display({...legacy,...patch})
     assert.ok($('railOnce').hidden)
   }

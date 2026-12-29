@@ -17,7 +17,7 @@ let state = views.group
 const api = window.orca
 async function request(name,input=null) {
   try {
-    const timeoutMs=name==='switchModel'?90000:['modelCatalog','modelChoices'].includes(name)?55000:30000
+    const timeoutMs=name==='switchModel'?90000:name==='pickModel'?120000:30000
     const value = await api.plugin.request(name,input,{timeoutMs})
     return ['reply','jump','jumpResult','wide','openTaskFile'].includes(name) && typeof value==='string' ? t(value) : value
   } catch (error) {

@@ -12,7 +12,8 @@ from preflight import HERE, GENERATOR, RESULTS, preflight, qualified
 
 
 def exercise():
-    source=Build()
+    # Release QA may target a signed package in a separate test directory.
+    source=Build(Path(os.environ['BOARD_TEST_APP'])) if os.environ.get('BOARD_TEST_APP') else Build()
     version=os.environ['BOARD_EXPECTED_ELECTRON']
     qa=Path(os.environ['BOARD_QA_ROOT']).resolve()
     binary=Path(os.environ.get('BOARD_ELECTRON',qa/'node_modules/electron/dist/Electron.app/Contents/MacOS/Electron')).resolve()

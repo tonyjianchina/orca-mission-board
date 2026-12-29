@@ -149,8 +149,7 @@ export default function activate(orca) {
     })
   }
   modelRequest('modelState',models.state)
-  modelRequest('modelCatalog',models.available)
-  modelRequest('modelChoices',models.choices)
+  modelRequest('pickModel',models.pick)
   modelRequest('switchModel',async (task,input,panel)=>{
     const valid=()=>{
       const row=find(input)
@@ -205,7 +204,7 @@ export default function activate(orca) {
     snapshot.resident = shortcut.status()
     {
       const ready=rail.windows.usable(ctx.panel.id)
-      snapshot.modelBridge=!!(ready && status.capabilities?.modelBridge)
+      snapshot.modelBridge=!!(ready && status.capabilities?.nativePicker)
       snapshot.rows = snapshot.rows.map((row,i)=>{
         const target = resolveNavigationTarget(board.rows[i],null,ready)
         return {...row,jump:!!target,target:target?.kind || null}
@@ -284,7 +283,7 @@ export function registerBridgeHello(orca,rail,navigation,getBoard,bridge) {
     if(!ready || !status.active || input.generation!==status.bridgeGen) return {}
     const board=getBoard()
     if(!wasReady && board) orca.panels.post('updated',{at:board.at},{panel:ctx.panel.id})
-    const models=status.capabilities?.modelBridge && bridge?.claim(ctx.panel,input.generation)
+    const models=status.capabilities?.nativePicker && bridge?.claim(ctx.panel,input.generation)
     return {token:navigation.pulse(),readSync:status.capabilities?.readSync,...models?.length && {models}}
   })
 }

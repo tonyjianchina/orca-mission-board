@@ -180,7 +180,7 @@ class CombinedGrant(Fixture):
         before=self.ctrl.consent()
         options=dict(self.options,generation=first['generation'],upgrade=True)
         def upgraded(b,_):
-            return self.data,dict(bridgeGen=self.gen,capabilities=dict(navigationBridge=True,modelBridge=True))
+            return self.data,dict(bridgeGen=self.gen,capabilities=dict(navigationBridge=True,nativePicker=True))
         def apply(check=upgraded,**changes):
             return action(self.ctrl,'enable',first['hash'],dict(options,**changes),check=check)
         for invalid in [dict(clearDisabled=True),dict(generation=0),dict(confirm=False)]:
@@ -189,7 +189,7 @@ class CombinedGrant(Fixture):
         with self.assertRaises(Incompatible):
             apply(check=self.check)
         installed=apply()
-        self.assertTrue(installed['capabilities']['modelBridge'])
+        self.assertTrue(installed['capabilities']['nativePicker'])
         self.assertEqual(self.ctrl.consent(),before)
         with self.assertRaises(Incompatible):
             apply()

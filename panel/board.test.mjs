@@ -126,8 +126,7 @@ test('model writes block every submission path, Escape closes the selector first
       if (name==='detail') return {at:row.at,revision:null,version:null,lane:row.lane,target:'session',
         choices,available:true,receipts:{}}
       if (name==='modelState') {stateReads++;return value}
-      if (name==='modelChoices') return {agents:[],home:false}
-      if (name==='modelCatalog') return {agent:'codex',models}
+      if (name==='pickModel') return writing?{agent:'codex',model:value.model==='a'?'b':'a'}:null
       if (name==='switchModel') {
         await writing.promise
         value={...value,model:input.model,modelRevision:'v2'}
@@ -145,8 +144,7 @@ test('model writes block every submission path, Escape closes the selector first
     assert.equal($('compose').hidden,false)
   }
   await open()
-  $('modelTrigger').click()
-  $('modelName').dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))
+  await $('modelTrigger').onclick(trusted)
   assert.ok($('modelOptions').hidden && !$('drawer').hidden)
   for (const type of ['single','multiple','combined']) {
     if (type!=='single') {
@@ -156,12 +154,9 @@ test('model writes block every submission path, Escape closes the selector first
     }
     $('reply').value='draft'
     $('reply').oninput()
-    $('modelTrigger').click()
-    await delay(0)
-    $('modelName').value=value.model==='a'?'b':'a'
-    $('modelName').onchange()
     writing=Promise.withResolvers()
-    const changing=$('modelApply').onclick(trusted)
+    const changing=$('modelTrigger').onclick(trusted)
+    await delay(0)
     assert.ok($('send').disabled && $('submitAll').disabled)
     assert.equal($('reply').readOnly,false)
     $('send').onclick(trusted)

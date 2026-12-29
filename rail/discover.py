@@ -20,6 +20,10 @@ DEPS = 'const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f='
 DEPS_END = ')))=>i.map(i=>d[i]);'
 PACKED_END = '.split("|").map(p=>"./"+p)'
 MIXED_END = '.split("|").map(p=>"./"+p+(p.endsWith(".css")?"":".js"))'
+# The picker uses additional signed chunks. Recover space for the bindings
+# from repeated words in the Vite path table. Tokens cannot occur in NAME.
+WORDS = (('!', 'workspace'), ('@', 'runtime'), ('~', 'use-'), ('%', 'worktree'), ('^', 'terminal'))
+EXPAND = ''.join('.replaceAll("'+token+'","'+word+'")' for token,word in WORDS)
 NAME = re.compile(r'[A-Za-z0-9_.$-]+')
 BADGE_MARK = '/*mission-board:badges*/'
 BADGE_END = '.split("|").map(p=>"./"+p+".js")'
@@ -153,8 +157,12 @@ def dependency_table(line):
     value = line[len(DEPS):-len(DEPS_END)]
     if value.endswith((PACKED_END,MIXED_END)):
         suffix = MIXED_END if value.endswith(MIXED_END) else PACKED_END
-        names = json.loads(value[:-len(suffix)])
+        encoded = value[:-len(suffix)]
+        names = json.loads(encoded.removesuffix(EXPAND))
         require(isinstance(names,str), '压缩依赖表类型异常')
+        if encoded.endswith(EXPAND):
+            for token,word in WORDS:
+                names = names.replace(token,word)
         paths = ['./'+name+('.js' if suffix==MIXED_END and not name.endswith('.css') else '')
                  for name in names.split('|')]
     else:
@@ -232,11 +240,14 @@ def unpack(raw):
     return base, paths
 
 
-def encode(paths, mixed):
+def encode(paths, mixed, compact=False):
     if mixed:
         require(not any(p.endswith('.css.js') for p in paths), 'ambiguous MIXED_END')
     names = '|'.join(p[2:].removesuffix('.js') if mixed else p[2:] for p in paths)
-    line = DEPS+json.dumps(names)+(MIXED_END if mixed else PACKED_END)+DEPS_END
+    if compact:
+        for token,word in WORDS:
+            names = names.replace(word,token)
+    line = DEPS+json.dumps(names)+(EXPAND if compact else '')+(MIXED_END if mixed else PACKED_END)+DEPS_END
     require(dependency_table(line)==paths, 'dependency roundtrip')
     return line
 

@@ -42,6 +42,38 @@ function links(ast) {
   for (const v of top.values()) for (const r of v.references) refs.set(r.identifier,v)
   return {s,top,refs}
 }
+// Resolve the exact switcher used by NativeChatComposer and its two catalog
+// hooks. A renamed export is fine. Ambiguous or changed contracts are not.
+function nativePicker(chunk,read) {
+  const composer=chunk('NativeChatComposer')
+  const ast=parse(read(composer)), {refs}=links(ast)
+  const dropdown=chunk('AgentLaunchPickerDropdown'), menu=chunk('use-new-tab-agent-menu-rows')
+  const entries=chunk('useDetectedAgents')
+  const binding=(node,file)=>{
+    const def=refs.get(node)?.defs[0]
+    if (def?.parent?.source?.value===file) return def.node.imported?.name
+  }
+  const all=calls(ast)
+  const view=one(all.filter(c=>prop(c.callee)==='jsx' && binding(c.arguments[0],dropdown) &&
+    c.arguments[1]?.properties?.some(p=>key(p)==='variant' && literal(p.value)==='switcher')),'chat picker')
+  for (const k of ['entries','value','agent','draftScope','onPick','onClose','browseOnTab','selectAgentOnTab',
+    'flatModelList','inPopover','effortDefault','onPaneChange']) assert(view.arguments[1].properties.some(p=>key(p)===k))
+  const hook=(file,n)=>one(all.filter(c=>binding(c.callee,file) && c.arguments.length===n &&
+    (literal(c.arguments[n-2])===true || (c.arguments[n-2].operator==='!' && literal(c.arguments[n-2].argument)===0))),
+    'catalog hook '+file)
+  const getMenu=hook(menu,3), getEntries=hook(entries,4)
+  assert(ast.body.some(f=>f.type==='FunctionDeclaration' && f.start<getMenu.start &&
+    getMenu.end<getEntries.start && f.end>getEntries.end),'paired catalog hooks')
+  const result={composer}
+  for (const [name,file,id] of [['dropdown',dropdown,view.arguments[0]],['menu',menu,getMenu.callee],
+    ['entries',entries,getEntries.callee]]) {
+    const symbol=binding(id,file)
+    assert(/^[a-zA-Z_$][\w$]*$/.test(symbol) && exportsOf(parse(read(file))).some(s=>s.exported.name===symbol))
+    result[name]={file,symbol}
+  }
+  return result
+}
+const pickerImports=b=>b.picker?['dropdown','menu','entries'].map(k=>b.picker[k].file):[]
 function discover(base,paths,read,version) {
   const app=parse(base), appLinks=links(app)
   const chunk = prefix=>one(paths.filter(p=>p.startsWith('./'+prefix+'-') && p.endsWith('.js') &&
@@ -146,6 +178,8 @@ function discover(base,paths,read,version) {
   if(parser.length===1 && rpc.length===1 && uses(rpc[0].callee.name,a=>literal(a[1])===methods[1]) &&
       feeds.length===1 && ['getSessionObservation','getSnapshot','activate'].every(k=>
         nodes(w,'Property').some(p=>key(p)===k))) {
+    // This optional surface must not affect ordinary replies or navigation.
+    try { result.picker=nativePicker(chunk,read) } catch { return result }
     result.pane=parser[0].callee.name
     result.rpc=rpc[0].callee.name
     result.feed=feeds[0].callee.object.callee.object.callee.name
@@ -172,7 +206,7 @@ function audit(base,candidate,b) {
     assert(before.top.has(name) && after.refs.get(a)===after.top.get(name),'unbound argument')
   })
   const imports=ast=>nodes(ast,'ImportExpression').map(n=>literal(n.source)??'<expression>').sort()
-  assert.deepEqual(imports(ast),[...imports(parse(base)),b.open].sort(),'dynamic edges')
+  assert.deepEqual(imports(ast),[...imports(parse(base)),b.open,...pickerImports(b)].sort(),'dynamic edges')
   return {globals:old.size}
 }
 async function graph(config,source) {
@@ -206,6 +240,7 @@ async function graph(config,source) {
   await link(entry)
   assert.deepEqual(rails,[file])
   await link(resolve(file,b.open))
+  if (b.picker) await link(resolve(file,b.picker.composer))
   await link(status)
   for (const id of paired) await link(id)
   const exports=[...modules].map(([id,m])=>[id,Object.getOwnPropertyNames(m.namespace).sort()]).sort()
@@ -221,6 +256,6 @@ async function main(c) {
   assert.deepEqual(b,a,'static graph changed')
   return {...scope,edges:b.edges.length,files:b.exports.map(e=>e[0])}
 }
-module.exports={discover,audit,graph}
+module.exports={discover,audit,graph,nativePicker}
 if(require.main===module && process.argv[2]) main(JSON.parse(fs.readFileSync(process.argv[2],'utf8')))
   .then(value=>console.log(JSON.stringify(value))).catch(e=>{console.error(e.message.slice(0,300),e.stack.split('\n').slice(-5));process.exitCode=1})

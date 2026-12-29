@@ -244,7 +244,7 @@ export function railController(execute=runRail,notify=()=>{}) {
       if(input?.confirm!==true || !['enable','enable-auto','upgrade','grant','revert','revoke','revoke-revert','recover'].includes(mode) ||
           (!revoke && (job || (mode!=='recover' && (!current.hash || input.hash!==current.hash)))) ||
           (upgrade && (!current.active || current.disabled || !current.capabilities?.navigationBridge ||
-            current.capabilities.modelBridge!==undefined || failures.get(fingerprint(current))>Date.now())) ||
+            current.capabilities.nativePicker!==undefined || failures.get(fingerprint(current))>Date.now())) ||
           ((granting || upgrade) && (!current.qualified || !Number.isSafeInteger(input.generation) || input.generation!==current.generation)) ||
           (enabling && (current.active || failures.get(fingerprint(current))>Date.now()))) throw Error('活动栏状态已变化，请刷新')
       if(mode==='recover' && (current.state!=='pending-recovery'||current.transaction==='conflict-manual-recovery'))

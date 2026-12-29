@@ -61,7 +61,9 @@ Use `revoke` to stop access without changing the application or `revert` for an 
 
 ## Choose a model for a reply
 
-With the optional integration active on a supported build, open a task and click the current model beside **Reply**. For an **Other** answer, focus the text box to reveal the control. Choose a model and an available reasoning level, then click **Apply**. This changes the original conversation and keeps your draft. Send it separately.
+With the optional integration active on a supported build, click the current model beside **Reply**. For an **Other** answer, focus the text box to reveal the control. This opens Orca’s own model picker. Search for a model or agent, then adjust reasoning and Fast mode where available. Closing the picker applies your selection to the original conversation. Your draft stays in place until you send it.
+
+The integration checks the native picker and session controls together. Orca 1.4.326 supports both. On 1.4.324 or when these checks fail, the sidebar keeps ordinary replies available and hides the model control.
 
 Changing agents stages a selection for the next message. You can cancel the selection before sending. Orca determines which agent actually runs. Changing the owner's Bot Home chat can also change the Bot's default for new chats, automations and groups. The board asks for a second confirmation there.
 

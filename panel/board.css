@@ -297,8 +297,10 @@ kbd {font-family:inherit;font-size:11px;font-weight:500;color:var(--sub);backgro
 #compose.other:focus-within textarea,#compose.other textarea:not(:placeholder-shown) {
   height:76px;resize:vertical;background:var(--bg)}
 #compose.other .bar {margin:6px 4px 2px}
-#compose.other:not(:focus-within):has(textarea:placeholder-shown):has(#modelOptions[hidden]) .bar {display:none}
-#composeHead,.model-actions {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#compose.other:not(:focus-within):has(textarea:placeholder-shown):has(#modelOptions[hidden]):not(:has(#modelTrigger[aria-expanded=true])) .bar {display:none}
+#composeHead,.model-actions {display:flex;align-items:center;gap:6px}
+#composeHead #recipient {flex:none}
+.model-actions {flex-wrap:wrap}
 #modelTrigger {margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--copy);font-size:11.5px;
   max-width:100%;min-width:0;border-radius:14px;padding:3px 9px;background:var(--bg)}
 #modelTrigger:hover,#modelTrigger[aria-expanded=true],#modelTrigger.staged {background:var(--selection);color:var(--blue)}
@@ -306,10 +308,7 @@ kbd {font-family:inherit;font-size:11px;font-weight:500;color:var(--sub);backgro
 #modelTrigger:after {content:"";flex:none;width:5px;height:5px;border:solid currentColor;
   border-width:0 1px 1px 0;transform:translateY(-1px) rotate(45deg)}
 #modelTrigger[aria-expanded=true]:after {transform:translateY(1px) rotate(225deg)}
-#modelOptions {padding:10px 0 5px;font-size:12px}
-.model-fields {display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(168px,100%),1fr))}
-.model-fields label {min-width:0}
-.model-fields select {width:100%;display:block;margin-top:3px;padding:5px;color:var(--fg);background:var(--bg)}
+#modelOptions {padding:2px 0 4px;font-size:12px}
 .model-actions {margin-top:8px}
 #modelApply {margin-left:auto}
 #modelStatus {margin-top:6px;color:var(--sub);overflow-wrap:anywhere}

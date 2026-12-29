@@ -3,6 +3,7 @@
 function useLocalMissionBoardRail(React, runtime, RailButton, RailTooltip, report) {
   const [item, setItem] = React.useState(null)
   const [failed, setFailed] = React.useState(false)
+  const [picker,mount] = React.useState(null)
   const busy = React.useRef(false)
   React.useEffect(() => {
     const plugins = window.api?.plugins
@@ -27,7 +28,8 @@ function useLocalMissionBoardRail(React, runtime, RailButton, RailTooltip, repor
         bridge = null
       }
       if (!counts || counts.visible === false) return setItem(null)
-      bridge ??= watchBoardReads(__mbStore,plugins,pluginKey)
+      bridge ??= watchBoardReads(__mbStore,plugins,pluginKey,
+        (job,current)=>openModelPicker(React,runtime,mount,job,current))
       void bridge.poll()
       if (gen!==generation) return setItem(null)
       const token = state[pluginKey].navigation?.text
@@ -89,5 +91,5 @@ function useLocalMissionBoardRail(React, runtime, RailButton, RailTooltip, repor
   const hideLocalStatus = jsx('style',{
     children:'body:has([data-app-rail-item="mission-board"]) [data-plugin-status-bar-group="left"] button[aria-label*=", [MB] "]{display:none!important}'
   })
-  return jsxs(Fragment,{children:[jsx(RailTooltip,{tooltip:item.tooltip,children:button}),hideLocalStatus]})
+  return jsxs(Fragment,{children:[jsx(RailTooltip,{tooltip:item.tooltip,children:button}),hideLocalStatus,picker]})
 }

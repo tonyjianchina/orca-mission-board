@@ -130,7 +130,7 @@ def action(control,mode,expected=None,options=None,check=preflight,notify=progre
     upgrade=mode=='enable' and o.get('upgrade') is True
     if upgrade:
         caps=(control.active(b) or {}).get('capabilities') or {}
-        require(caps.get('navigationBridge') and 'modelBridge' not in caps and
+        require(caps.get('navigationBridge') and 'nativePicker' not in caps and
                 type(o.get('generation')) is int and generation==o['generation'] and
                 not o.get('clearDisabled') and not combined,'model upgrade unavailable')
     if mode=='enable' and o.get('clearDisabled') is True:
@@ -168,7 +168,7 @@ def action(control,mode,expected=None,options=None,check=preflight,notify=progre
         if mode=='auto':
             require(control.coordinate(b),'automatic recovery paused')
         if upgrade:
-            require((meta.get('capabilities') or {}).get('modelBridge') and control.active(b)
+            require((meta.get('capabilities') or {}).get('nativePicker') and control.active(b)
                     and generation==control.consent()['generation'],'model upgrade unavailable')
         i=control.checked_instance() if combined else control.probe()
         # Validate consent before swapping. Publish it only after verification,

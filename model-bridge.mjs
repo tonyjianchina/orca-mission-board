@@ -10,7 +10,7 @@ export function modelBridge(orca,rail,wake,timeout=8500) {
   const pending=new Map()
   async function generation(panel) {
     const s=await rail.status()
-    return s.active && s.capabilities?.modelBridge && rail.windows.usable(panel.id,s.bridgeGen)
+    return s.active && s.capabilities?.nativePicker && rail.windows.usable(panel.id,s.bridgeGen)
       ? s.bridgeGen : null
   }
   function claim(panel,gen) {
@@ -35,11 +35,11 @@ export function modelBridge(orca,rail,wake,timeout=8500) {
     const {action,params}=request
     const write=action==='setOption' || action==='setTargetSelection'
     if (!gen || !target?.sessionId ||
-        (!write && action!=='read' && action!=='catalog') ||
+        (!write && action!=='read' && action!=='catalog' && action!=='pick') ||
         (write && params?.envelope?.sessionId!==target.sessionId) ||
-        (action==='setOption' && !['model','effort'].includes(params.key))) throw Error(unavailable)
+        (action==='setOption' && !['model','effort','serviceTier','fastMode'].includes(params.key))) throw Error(unavailable)
     const token=randomUUID()
-    const ms=action==='catalog'?23000:timeout
+    const ms=action==='pick'?90000:action==='catalog'?23000:timeout
     const job={...request,...target,token,deadline:Date.now()+ms}
     return new Promise((resolve,reject)=>{
       const timer=setTimeout(()=>finish({error:write && entry.claimed?'uncertain':'offline'}),ms)

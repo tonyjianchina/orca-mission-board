@@ -8,8 +8,8 @@
     "reactEntryResult": "pass",
     "navigationResult": "pass",
     "coldStartResult": "pass",
-    "candidateDigest": "b76d808e27214c2f47a8f1dadb29475d2ba53223f1022fe053146fca7ff3e49c",
-    "bridgeGen": "7dbc9b4c0e96",
+    "candidateDigest": "b49527a8bb1fee7c699d7a15da6e0f296a175c16cfabd9d4c99835f4b21b0084",
+    "bridgeGen": "560d4b197394",
     "testedAt": "2026-12-29",
     "evidence": "evidence/1.4.326.txt"
   }

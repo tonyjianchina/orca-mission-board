@@ -8,10 +8,17 @@ async function route(plugins,pluginKey,surface,name,input) {
   if (!entry?.sessionToken) return
   const r=await plugins.panelAction({sessionToken:entry.sessionToken,action:'plugin.request',
     params:{name,input:{...input,generation}}})
-  return r?.ok && r.value?.output
+  const result=r?.ok && r.value?.output
+  return name==='bridgeHello' && result?.models?{...result,guest:entry.guest?.url}:result
 }
-function watchBoardReads(store,plugins,pluginKey) {
-  let busy=false, disposed=false, again=false
+function watchBoardReads(store,plugins,pluginKey,openPicker) {
+  let busy=false, disposed=false, again=false, picking=false
+  async function pick(job,current) {
+    if (picking) return {error:'offline'}
+    picking=true
+    try {return await openPicker(job,current)}
+    finally {picking=false}
+  }
   async function poll() {
     if (disposed) return
     if (busy) { again=true; return }
@@ -23,7 +30,7 @@ function watchBoardReads(store,plugins,pluginKey) {
       for (const [i,reply] of replies.entries()) {
         if (disposed) return
         for (const job of reply?.models || [])
-          void runModelJob(job,()=>!disposed).then(output=>
+          void runModelJob(job,()=>!disposed,(job,current)=>pick({...job,guest:reply.guest},current)).then(output=>
             route(plugins,pluginKey,surfaces[i],'completeModel',{token:job.token,...output})).catch(()=>{})
         if (reply?.token) void navigateBoardTask(plugins,pluginKey,reply.token,()=>!disposed)
       }
@@ -163,11 +170,12 @@ async function selectBoardTask({host,worktree,session,requestStartedAt=Date.now(
 
 // Use the host's pane-key decoder and status feed. Never return chat text,
 // provider credentials, a history page, or arbitrary RPC responses.
-async function runModelJob(job,current) {
+async function runModelJob(job,current,pick) {
   let release,writing=false
   try {
     const {host,paneKey,sessionId,action,params}=job
     if(!__mbRpc || !__mbFeed || __mbPane(paneKey)!==sessionId) return {error:'changed'}
+    if(action==='pick') return await pick(job,current)
     const target=host==='local'?{kind:'local'}:{kind:'environment',environmentId:host}
     const rpc=(key,args)=>__mbRpc(target,'agentSession.'+key,args)
     const feed=__mbFeed(target)
@@ -179,13 +187,13 @@ async function runModelJob(job,current) {
     const valid=()=>current() && Date.now()<job.deadline && live()?.sessionId===sessionId
     if(!valid()) return {error:'offline'}
     const stamp=()=>{
-      const {agent,model,effort,stagedTargetSelection:staged}=live()
-      return JSON.stringify([agent,model,effort,staged?.agent,staged?.options,staged?.permissionMode])
+      const {agent,model,effort,fastMode,serviceTier,stagedTargetSelection:staged}=live()
+      return JSON.stringify([agent,model,effort,fastMode,serviceTier,staged?.agent,staged?.options,staged?.permissionMode])
     }
     // plugin.request validates JSON recursively, including nested model rows.
     const serial=value=>JSON.parse(JSON.stringify(value))
-    const models=list=>list?.map(({id,label,efforts,chatEfforts,defaultEffort,isDefault})=>
-      ({id,label,efforts:chatEfforts??efforts,defaultEffort,isDefault}))
+    const models=list=>list?.map(({id,label,efforts,chatEfforts,serviceTiers,supportsFastMode})=>
+      ({id,label,efforts:chatEfforts??efforts,serviceTiers,supportsFastMode}))
     if(action==='catalog') {
       const result=await rpc('modelCatalog',{agent:job.agent,sessionId,waitForListing:true})
       return serial({models:models(result.models)})
@@ -196,11 +204,12 @@ async function runModelJob(job,current) {
       const {agent,model,effort,stagedTargetSelection:staged}=live()||{}
       if(!valid() || !agent) return {error:'changed'}
       return serial({stamp:stamp(),agent,model:options.model||model,effort:options.effort||effort,
+        serviceTier:options.serviceTier,fastMode:options.fastMode,
         staged:staged && {agent:staged.agent,options:staged.options,modelLabel:staged.modelLabel,
           permissionMode:staged.permissionMode},models:models(list),fence:history?.ok && history.page?.fence})
     }
     if(params?.envelope?.sessionId!==sessionId || job.stamp!==stamp() ||
-        !((action==='setOption' && ['model','effort'].includes(params.key)) || action==='setTargetSelection'))
+        !((action==='setOption' && ['model','effort','fastMode','serviceTier'].includes(params.key)) || action==='setTargetSelection'))
       return {error:'changed'}
     writing=true
     const result=await rpc(action,params)

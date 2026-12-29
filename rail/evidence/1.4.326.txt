@@ -1,10 +1,10 @@
 2026-12-29 · Isolated Orca 1.4.326 · Electron 45.8.2 · generator 1.7.0
 python3 -B rail/test_loader.py
-Tier A 172 modules 608 edges 64 global names
-test_loader.cjs {"electron":"45.8.2","name":"App-DM-Zh-lH.js","disk":1359402,"asarStat":1359402,"asarFs":1359402,"urlBytes":1359402,"sha256":"b76d808e27214c2f47a8f1dadb29475d2ba53223f1022fe053146fca7ff3e49c","diskPrefix":true,"end":"     /*mission-board:end*/"}
-initial Electron file protocol modules: 172
-{"electron":"45.8.2","name":"App-DM-Zh-lH.js","disk":1359402,"asarStat":1359402,"asarFs":1359402,"urlBytes":1359402,"sha256":"b76d808e27214c2f47a8f1dadb29475d2ba53223f1022fe053146fca7ff3e49c","diskPrefix":true,"end":"     /*mission-board:end*/"}
-repeat Electron file protocol modules: 172
+Tier A 368 modules 1436 edges 64 global names
+test_loader.cjs {"electron":"45.8.2","name":"App-DM-Zh-lH.js","disk":1359402,"asarStat":1359402,"asarFs":1359402,"urlBytes":1359402,"sha256":"b49527a8bb1fee7c699d7a15da6e0f296a175c16cfabd9d4c99835f4b21b0084","diskPrefix":true,"end":"     /*mission-board:end*/"}
+initial Electron file protocol modules: 368
+{"electron":"45.8.2","name":"App-DM-Zh-lH.js","disk":1359402,"asarStat":1359402,"asarFs":1359402,"urlBytes":1359402,"sha256":"b49527a8bb1fee7c699d7a15da6e0f296a175c16cfabd9d4c99835f4b21b0084","diskPrefix":true,"end":"     /*mission-board:end*/"}
+repeat Electron file protocol modules: 368
 test_entry.cjs Verified dependency paths: 1648
 more placement, counts, command, fallback and cleanup passed
 customize placement, counts, command, fallback and cleanup passed
@@ -15,6 +15,6 @@ test_cold_start.cjs Hidden window created
 Ready to paint
 Orca entry loaded true
 Nonblank renderer frame
-Bridge mounted 7dbc9b4c0e96
-COLD_START_PASS 7dbc9b4c0e96
+Bridge mounted 560d4b197394
+COLD_START_PASS 560d4b197394
 The matching Electron test host loaded the cloned Orca main and renderer with a hidden, non-focusable window and disposable E2E home. Main-process warnings included a missing keyboard helper and bundled plugin catalog in development mode. No uncaught renderer error was observed.

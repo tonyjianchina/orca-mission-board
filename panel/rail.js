@@ -48,8 +48,11 @@ export function railControls(request) {
     const restore=!!s.hash && !pending && (s.active || ['recorded-installed','recorded-legacy','current-candidate','unrecognized-reconstructable'].includes(s.state))
     const enable=s.hash && !s.active && !pending && s.qualified &&
       ['factory','grouped-base','recorded-installed','recorded-legacy','current-candidate'].includes(s.state)
-    const upgrade=s.active && s.hash && s.qualified && !pending && !s.disabled &&
-      s.capabilities?.navigationBridge && s.capabilities.modelBridge===undefined
+    // A legacy install does not record nativePicker. The 324 read bridge
+    // has no session switcher, so there is nothing to upgrade on that build.
+    const unsupported=s.version==='1.4.324' || s.capabilities?.nativePicker===false
+    const upgrade=!unsupported && s.active && s.hash && s.qualified && !pending && !s.disabled &&
+      s.capabilities?.navigationBridge && s.capabilities.nativePicker===undefined
     const auto=s.scope==='auto-heal-mac'
     const recovering=auto && !s.pausedReason && !s.disabled
     const grant=s.active && !recovering && s.qualified && s.hash && !pending && !s.disabled
@@ -57,14 +60,14 @@ export function railControls(request) {
     const description=labels[state]?tr(...labels[state]):state
     note.textContent=[s.version,s.electron && 'Electron '+s.electron,description,
       s.active?tr('已启用，按窗口连接','Enabled per window'):tr('基础模式','Basic mode'),
-      enable && tr('启用后也可在回复时切换模型。','Enabling also lets you switch models when replying.'),
+      enable && !unsupported && tr('兼容版本启用后可在回复时切换模型。','Compatible builds also support model switching when replying.'),
       s.qualified===false && tr('运行时未准入','Runtime not qualified'),
       s.disabled && tr('恢复已暂停，显式启用会清除暂停标记','Recovery disabled. Enabling clears both stop flags.'),
       auto && (recovering ? tr('本机升级自动恢复已开启','Automatic recovery is on for this Mac')
         : tr('本机升级自动恢复已暂停','Automatic recovery is paused on this Mac')),
       (enable || grant) && tr('自动恢复仅适用于本机通过检查的新版 Orca 1.4.x。','Automatic recovery applies only to compatible newer Orca 1.4.x builds on this Mac.'),
       upgrade && tr('更新后请重新加载看板窗口，自动恢复设置保持不变。','Reload the board window after updating. Your recovery setting stays the same.'),
-      s.active && s.capabilities?.modelBridge===false && tr('当前构建不支持切换模型','This build does not support model switching.'),
+      unsupported && tr('当前构建不支持切换模型','This build does not support model switching.'),
       s.pausedReason,s.stage,s.reason,
       tr('启用会备份并修改 Orca.app 脚本，严格签名校验将失败。卸载前请还原。','Enabling backs up and changes Orca.app. Strict signature verification will fail. Restore before uninstalling.')
     ].filter(Boolean).join(' · ')

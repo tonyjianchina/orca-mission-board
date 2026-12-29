@@ -18,52 +18,45 @@ export function envelope(sessionId,action,fields,fence) {
     expectedRuntimeFence:fence,payloadFingerprint:digest({method:'agentSession.'+action,sessionId,fields})}
 }
 
-function models(list) {
-  return (Array.isArray(list)?list:[]).filter(m=>typeof m?.id==='string' && m.id).map(m=>{
-    const levels=m.chatEfforts??m.efforts
-    const efforts=(Array.isArray(levels)?levels:[]).map(e=>typeof e==='string'?{value:e}:e)
-      .filter(e=>typeof e?.value==='string' && e.value).map(e=>({value:e.value,label:e.label||e.value}))
-    return {id:m.id,label:m.label||m.id,efforts,defaultEffort:m.defaultEffort||null,isDefault:!!m.isDefault}
-  })
+// The native picker owns its catalog. Only validate the submitted options
+// here, against the actual session (or the destination agent's chat catalog).
+function supports(list,{model,effort,fastMode,serviceTier}) {
+  const item=Array.isArray(list) && list.find(m=>m.id===model)
+  if (!item || typeof model!=='string' || !model) return false
+  const allows=(options,id)=>Array.isArray(options) && options.some(o=>(o?.value??o)===id)
+  if (effort!=null && !allows(item.chatEfforts??item.efforts,effort)) return false
+  if (serviceTier!=null) return fastMode==null && !!item.serviceTiers?.length &&
+    (serviceTier==='default' || allows(item.serviceTiers,serviceTier))
+  return fastMode==null || (item.supportsFastMode && !item.serviceTiers?.length && ['true','false'].includes(fastMode))
 }
 
-function selection({agent,model,effort}) {
-  return {agent,model:model||'',effort:effort||''}
+function selection({agent,model,effort,fastMode,serviceTier}) {
+  return {agent,model:model||'',effort:effort||'',
+    ...serviceTier?{serviceTier}:fastMode!=null?{fastMode:String(fastMode)}:{}}
+}
+
+function optionsOf({effort,serviceTier,fastMode}) {
+  return {...effort && {effort},...serviceTier!=null && {serviceTier},...fastMode!=null && {fastMode}}
 }
 
 function view(target,state) {
   const active=selection(state)
   const staged=state.staged ? {...selection({...state.staged.options,agent:state.staged.agent}),
     label:state.staged.modelLabel||null}:null
-  return {...active,staged,models:models(state.models),
+  return {...active,staged,label:state.models?.find(m=>m.id===active.model)?.label||null,
     modelRevision:digest([target.host,target.sessionId,active,state.staged])}
 }
 
-// installed also lists terminal-only agents. Orca's unfiltered models command
-// applies its own chat eligibility filter and can take ~20s on first demand.
-function catalogCache(run) {
-  const cache=new Map()
-  return async (host,worktree,refresh=false)=>{
-    const key=JSON.stringify([host,worktree])
-    const old=cache.get(key)
-    if (!refresh && old && old.until>Date.now()) return old.result
-    const flags=worktree?['--worktree','id:'+worktree]:[]
-    const result=Promise.all([run(host,['agent','installed',...flags]),
-      run(host,['agent','models',...flags],25000)]).then(([installed,rows])=>{
-      if (!Array.isArray(rows) || !Array.isArray(installed?.agents)) throw Error(unavailable)
-      return installed.agents.flatMap(({id,name})=>{
-        const row=rows.find(r=>r.agent===id)
-        const choices=row?.unavailable || row?.error || row?.origin==='unknown'?[]:models(row?.models)
-        return choices.length?[{id,name:name||id,models:choices}]:[]
-      })
-    })
-    cache.set(key,{until:Date.now()+60000,result})
-    try { return await result }
-    catch {
-      if (cache.get(key)?.result===result) cache.delete(key)
-      throw Error(unavailable)
-    }
-  }
+async function checkAgent(run,host,worktree,choice) {
+  const flags=worktree?['--worktree','id:'+worktree]:[]
+  // 'installed' includes terminals. Unfiltered 'models' applies Orca's chat
+  // eligibility checks. Refresh both at commit, never trust a menu cache.
+  const [installed,rows]=await Promise.all([run(host,['agent','installed',...flags]),
+    run(host,['agent','models',...flags],25000)]).catch(()=>{throw Error(unavailable)})
+  const row=Array.isArray(rows) && rows.find(r=>r.agent===choice.agent)
+  if (!installed?.agents?.some(a=>a.id===choice.agent) || !row || row.error || row.unavailable ||
+      row.origin==='unknown' || !supports(row.models,choice)) throw Error(changed)
+  return row.models.find(m=>m.id===choice.model)
 }
 
 async function homeOf(task,run) {
@@ -81,7 +74,6 @@ async function homeOf(task,run) {
 }
 
 export function sessionModels(bridge,lock,run=cli) {
-  const catalog=catalogCache(run)
   const unresolved=new Map()
   const key=target=>JSON.stringify([target.host,target.sessionId])
   const destination=(task,query=run)=>checkDestination(task,'orca_session_id:'+task.session,query)
@@ -101,31 +93,29 @@ export function sessionModels(bridge,lock,run=cli) {
     const result=view(target,await read(panel,target))
     return {...result,unconfirmed:unresolved.has(key(target))}
   }
-  // A click opens both catalogs. Share only their in-flight CLI lookup for
-  // this exact task object. Writes, cancellation and sends always revalidate.
-  const listing=new WeakMap()
-  async function lookup(task,input,panel) {
+  async function pick(task,input,panel) {
     checkRevision(task,input)
-    if (!await bridge.generation(panel)) throw Error(unavailable)
-    if (!listing.has(task)) {
-      const runListing=(host,args)=>run(host,args,args[1]==='show'?15000:9000)
-      const request=destination(task,runListing)
-      listing.set(task,request.finally(()=>listing.delete(task)))
-    }
-    const place=await listing.get(task)
+    if (!input.modelRevision || !await bridge.generation(panel)) throw Error(changed)
+    const place=await destination(task)
     const target=sessionTarget(task,place)
-    if (!target || !place.agent) throw Error(changed)
-    return {target,place}
-  }
-  async function available(task,input,panel) {
-    const {place,target}=await lookup(task,input,panel)
-    const result=await bridge.call(panel,target,{action:'catalog',agent:place.agent})
-    return {agent:place.agent,models:models(result.models)}
-  }
-  async function choices(task,input,panel) {
-    const {place}=await lookup(task,input,panel)
-    const [agents,home]=await Promise.all([catalog(task.host,place.worktreeId),homeOf(task,run)])
-    return {agents,home}
+    const state=view(target,await read(panel,target))
+    if (state.modelRevision!==input.modelRevision || place.agent!==state.agent) throw Error(changed)
+    if (unresolved.has(key(target))) throw Error(unconfirmed)
+    const {agent,model,effort,serviceTier,fastMode}=state.staged||state
+    const options=optionsOf({effort,serviceTier,fastMode})
+    const value={agent,surface:'chat',choices:{...model && {model},options}}
+    const {right,top,bottom,width}=input.anchor||{}
+    const result=await bridge.call(panel,target,{action:'pick',agent:state.agent,worktreeId:place.worktreeId||null,
+      value,...[right,top,bottom,width].every(Number.isFinite) && width>0 && {anchor:{right,top,bottom,width}}})
+    if (!result.pick) return null
+    const selected=result.pick
+    if (!selected.agent || !selected.model) throw Error(changed)
+    const edits=optionsOf(selected)
+    if (selected.agent===agent && selected.model===model &&
+        Object.entries(edits).every(([k,v])=>options[k]===v)) return null
+    const home=selected.agent!==state.agent && await homeOf(task,run)
+    if (home===null) throw Error('无法确认 Bot 主会话，不能切换 Agent')
+    return {agent:selected.agent,model:selected.model,...edits,home}
   }
   async function verify(task,input,panel,target) {
     if (!input.modelRevision && !unresolved.size) return
@@ -150,7 +140,7 @@ export function sessionModels(bridge,lock,run=cli) {
       if (unresolved.has(key(target))) throw Error(unconfirmed)
       if (view(target,current).modelRevision!==input.modelRevision) throw Error(changed)
       const active=current.agent
-      const {agent,model,effort}=input
+      const {agent,model}=input
       async function write(action,fields,matches) {
         // Never retry an admitted write. Reconcile the live snapshot, including
         // an operation that reached Orca but lost its acknowledgement.
@@ -177,30 +167,31 @@ export function sessionModels(bridge,lock,run=cli) {
         await cancel()
       } else {
         const cross=agent!==active
-        const supports=m=>m.id===model && (effort==null || m.efforts.some(e=>e.value===effort))
+        const options={model,...optionsOf(input)}
         if (cross) {
           // A session-scoped modelCatalog lists the current provider only.
           // Recheck the target against Orca's chat catalog for this worktree.
-          const groups=await catalog(task.host,place.worktreeId,true)
-          if (!groups.some(g=>g.id===agent && g.models.some(supports))) throw Error(changed)
+          const item=await checkAgent(run,task.host,place.worktreeId,input)
           const home=await homeOf(task,run)
           if (home===null) throw Error('无法确认 Bot 主会话，不能切换 Agent')
           if (home && input.confirmHome!==true) throw Error('请确认更改 Bot 默认 Agent')
           const staged=current.staged?.agent===agent ? current.staged : null
           const prior=staged?.options?.model===model ? staged.options : null
-          const targetSelection={agent,options:{...prior,model,...effort && {effort}},
+          const targetSelection={agent,options:{...prior,...options},...item.label && {modelLabel:item.label},
             ...staged?.permissionMode && {permissionMode:staged.permissionMode}}
           await write('setTargetSelection',{targetSelection},s=>s.staged?.agent===agent &&
-            s.staged.options?.model===model && (!effort || s.staged.options.effort===effort))
+            Object.entries(options).every(([k,v])=>s.staged.options?.[k]===v))
         } else {
           // options can report just the current id and no effort choices.
-          if (!models(current.models).some(supports)) {
+          if (!supports(current.models,input)) {
             const listing=await bridge.call(panel,target,{action:'catalog',agent})
-            if (!models(listing.models).some(supports)) throw Error(changed)
+            if (!supports(listing.models,input)) throw Error(changed)
           }
           if (current.staged) await cancel()
-          for (const [key,value] of [['model',model],['effort',effort]]) {
-            if (value && current[key]!==value)
+          for (const [key,option] of Object.entries(options)) {
+            // Staged options are strings. A live fastMode switch takes a boolean.
+            const value=key==='fastMode'?option==='true':option
+            if (current[key]!==value)
               await write('setOption',{key,value},s=>s.agent===active && s[key]===value && !s.staged)
           }
         }
@@ -208,5 +199,5 @@ export function sessionModels(bridge,lock,run=cli) {
       return view(target,current)
     })
   }
-  return {state,available,choices,apply,verify}
+  return {state,pick,apply,verify}
 }
