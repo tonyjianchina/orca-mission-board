@@ -120,7 +120,7 @@ test('菜单遮挡时不打开，发送到组件的状态仅包含数字，异�
   const [child]=children
   assert.deepEqual(child.sent,['stats 8 4 3 0'])
   await child.event('visible')
-  for (const reason of ['covered','menu','modal','occupied','overlay','checking']) {
+  for (const reason of ['covered','hostWindow','hostPanel','floating','menu','modal','occupied','overlay','checking']) {
     await child.event('visible')
     await child.event(reason)
     assert.equal(worker.status().state,reason)

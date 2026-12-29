@@ -109,7 +109,9 @@ static BOOL windowClear(pid_t pid,CGRect window,CGRect target,NSString **why) {
         // through. For those we also require the system hit test below.
         if (layer>=0 && CGRectIntersectsRect(target,rect) &&
             (owner==pid || layer<=NSNormalWindowLevel+1 || !CGRectContainsRect(rect,window))) {
-            *why=@"covered";
+            // Only classify the occluder. Never expose window titles, IDs or frames.
+            *why=owner==pid ? (layer==0 ? @"hostWindow" : @"hostPanel") :
+                layer>NSNormalWindowLevel+1 ? @"floating" : @"covered";
             return NO;
         }
     }
