@@ -4,6 +4,7 @@
     "generatorVersion": "1.6.3",
     "orcaVersion": "1.4.326",
     "appAsarHash": "1a9d4658e2ba8db40317c96b1f37415639e3266be4496da7cfe397de327af52d",
+    "userBaseHash": "6c4916d684d0318127edd20fc6e5efba75dc2a299445b3090bbdea24f25f982b",
     "protocolFetchResult": "pass",
     "reactEntryResult": "pass",
     "navigationResult": "pass",
@@ -11,6 +12,34 @@
     "candidateDigest": "72e5a03eb0c1ea11c9d1d88e05599b085a8fe2c7e2c23578a6f3645bb41e8e51",
     "bridgeGen": "2418a51c854a",
     "testedAt": "2026-12-29",
-    "evidence": "evidence/1.4.326.txt"
+    "evidence": "evidence/1.4.326.txt",
+    "additionalBuilds": [
+      {
+        "orcaVersion": "1.4.324",
+        "appAsarHash": "38dde609b9e31b39aabf0e9ea90f3f88eb97fd1c907c384d5b786235c1d5ac98",
+        "userBaseHash": "bd0741dfdd6d05cf9a59508a4c9175cc29ce2c318ca8c5ad867e5a8ccc54541e",
+        "protocolFetchResult": "pass",
+        "reactEntryResult": "pass",
+        "navigationResult": "pass",
+        "coldStartResult": "pass",
+        "candidateDigest": "a80997631f0a733ae32db5dbc63011754ffda9b36778cea35fe82849516d0a52",
+        "bridgeGen": "5117a0e19389",
+        "testedAt": "2026-12-29",
+        "evidence": "evidence/1.4.324.txt"
+      },
+      {
+        "orcaVersion": "1.4.324",
+        "appAsarHash": "38dde609b9e31b39aabf0e9ea90f3f88eb97fd1c907c384d5b786235c1d5ac98",
+        "userBaseHash": "2337b411ad7041c3c9d35babf2dc096aad89ded2c640672bafbe8bf6e58a436f",
+        "protocolFetchResult": "pass",
+        "reactEntryResult": "pass",
+        "navigationResult": "pass",
+        "coldStartResult": "pass",
+        "candidateDigest": "7f6fee9c67f29913103539cf5e072a3e32e0f402069dc5669a855be6c906d7db",
+        "bridgeGen": "90df1354e31e",
+        "testedAt": "2026-12-29",
+        "evidence": "evidence/1.4.324.txt"
+      }
+    ]
   }
 ]
