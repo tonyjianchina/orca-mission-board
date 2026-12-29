@@ -815,6 +815,25 @@ $('quiet').onclick = ()=>{
 }
 for (const b of $('mode').children) b.onclick = ()=>switchMode(b.dataset.mode)
 if (editor) api.document.get().catch(e=>message(e.message))
+let lastReady=false
+async function probeBridge() {
+  try {
+    const result=await request('probeBridge')
+    if(result?.confirmed || result?.inactive) $('railResult').hidden=true
+    if(result?.notice) {
+      $('railResult').textContent=english?'Reload this Orca window once with ⌘R':'请按一次 ⌘R 重新加载此 Orca 窗口'
+      $('railResult').hidden=false
+    }
+    if(result?.ready!==lastReady) {
+      lastReady=!!result?.ready
+      if(lastReady) $('railResult').hidden=true
+      if(board) void fetchBoard()
+    }
+  } catch {}
+}
+void probeBridge()
+setInterval(probeBridge,5000)
+api.plugin.on('rail-progress',displayRail)
 api.plugin.on('updated',()=>fetchBoard())
 api.plugin.on('reply-state',data=>{
   if (!detail || selected.id!==data.id || selected.at!==data.at || detail.revision!==data.revision) return

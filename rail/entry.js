@@ -5,27 +5,38 @@ function useLocalMissionBoardRail(React, runtime, RailButton, RailTooltip, repor
   const [failed, setFailed] = React.useState(false)
   const busy = React.useRef(false)
   React.useEffect(() => {
+    console.debug('Mission Board rail mounted',generation)
     const plugins = window.api?.plugins
     if (typeof plugins?.onStatusBarChanged !== 'function' ||
         typeof plugins.statusBarState !== 'function' ||
         typeof plugins.invokeCommand !== 'function') return
     let disposed = false
     let received = false
-    let unsubscribe
+    let unsubscribe, bridge, lastNavigation
     const receive = state => {
       if (disposed) return
       received = true
       // Never send pane state to an ambiguous installation.
       const keys = Object.keys(state || {}).filter(key => /^[\w-]+\.mission-board$/.test(key) &&
-        state[key]?.counts?.tooltip?.startsWith('打开跨主机任务看板 · 活动栏 · '))
+        state[key]?.['board-bridge']?.text?.startsWith('MB1 '))
       const pluginKey = keys.length === 1 ? keys[0] : null
       const counts = pluginKey && state[pluginKey].counts
-      const match = /^(\d+) 待我 · (\d+) 进行中/.exec(counts?.text || '')
-      if (!match || counts.visible === false) {
-        setItem(null)
-        return
+      const signal = pluginKey && state[pluginKey]['board-bridge']
+      const [,gen,needs,unread] = signal ? signal.text.split(' ') : []
+      if (!counts || counts.visible === false || bridge?.pluginKey!==pluginKey) {
+        bridge?.stop()
+        bridge = null
       }
-      setItem({pluginKey, count:Number(match[1]), text:counts.text, tooltip:counts.tooltip})
+      if (!counts || counts.visible === false) return setItem(null)
+      bridge ??= watchBoardReads(__mbStore,plugins,pluginKey)
+      void bridge.poll()
+      if (gen!==generation) return setItem(null)
+      const token = state[pluginKey].navigation?.text
+      if (token && token!==lastNavigation) {
+        lastNavigation=token
+        void navigateBoardTask(plugins,pluginKey,token,()=>!disposed)
+      }
+      setItem({pluginKey,count:+needs || +unread,orange:!+needs,text:counts.text,tooltip:counts.tooltip})
     }
     try {
       unsubscribe = plugins.onStatusBarChanged(receive)
@@ -37,7 +48,7 @@ function useLocalMissionBoardRail(React, runtime, RailButton, RailTooltip, repor
       return
     }
     return () => {
-      disposed = true
+      disposed = true; bridge?.stop()
       if (typeof unsubscribe === 'function') unsubscribe()
     }
   }, [])
@@ -66,7 +77,7 @@ function useLocalMissionBoardRail(React, runtime, RailButton, RailTooltip, repor
     'aria-hidden':true, children:String(item.count),
     style:{position:'absolute',top:-2,right:-3,minWidth:13,height:13,padding:'0 3px',
       borderRadius:8,fontSize:9,lineHeight:'13px',fontWeight:650,
-      fontVariantNumeric:'tabular-nums',background:'var(--destructive,#dc3948)',
+      fontVariantNumeric:'tabular-nums',background:item.orange?'#e88309':'var(--destructive,#dc3948)',
       color:'var(--destructive-foreground,#fff)',pointerEvents:'none',boxShadow:'0 0 0 1.5px var(--worktree-sidebar)'}
   }) : null
   const button = jsx(RailButton,{
@@ -76,7 +87,7 @@ function useLocalMissionBoardRail(React, runtime, RailButton, RailTooltip, repor
   // This rule lives and dies with this window's button. Unpatched windows
   // and detached windows without a rail retain the regular status bar action.
   const hideLocalStatus = jsx('style',{
-    children:'body:has([data-app-rail-item="mission-board"]) [data-plugin-status-bar-group="left"] button[aria-label*=", 打开跨主机任务看板 · 活动栏 · "]{display:none!important}'
+    children:'body:has([data-app-rail-item="mission-board"]) [data-plugin-status-bar-group="left"] button[aria-label*=", [MB] "]{display:none!important}'
   })
   return jsxs(Fragment,{children:[jsx(RailTooltip,{tooltip:item.tooltip,children:button}),hideLocalStatus]})
 }

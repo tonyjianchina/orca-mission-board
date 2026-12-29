@@ -1,3 +1,10 @@
+import {cachedRenderer} from './resources.mjs'
+let reported=false
+function fallback(reason) {
+  if(!reported) console.info('使用 Markdown-it · '+reason)
+  reported=true
+  return null
+}
 import {fork} from 'node:child_process'
 import {constants,existsSync} from 'node:fs'
 import {access} from 'node:fs/promises'
@@ -18,7 +25,7 @@ async function start() {
 
 export function markdownService() {
   if (existsSync(new URL('./prebuilt',import.meta.url)) ||
-      !existsSync('/Applications/Orca.app/Contents/Resources/app.asar.unpacked/out/renderer/assets/CommentMarkdown-DFiW04di.js')) return null
+      !cachedRenderer()) return fallback('无匹配的本地组件或缓存')
   const pending = new Map()
   let child,ready = false,sequence = 0
   function close(reason) {
@@ -26,7 +33,7 @@ export function markdownService() {
     child.kill()
     child = null
     for (const resolve of pending.values()) resolve(null)
-    if (reason) console.warn('使用 Markdown-it · '+reason)
+    if (reason) fallback(reason)
   }
   const startup = start().then(proc=>{
     child = proc
@@ -44,7 +51,7 @@ export function markdownService() {
       clearTimeout(timer)
       close('进程已退出')
     })
-  }).catch(()=>console.warn('使用 Markdown-it · 无法启动 Node.js'))
+  }).catch(()=>fallback('无法启动 Node.js'))
   async function request(input) {
     await startup
     if (!child) return null

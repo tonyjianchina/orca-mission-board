@@ -1,3 +1,4 @@
+import {assets,markdown} from './resources.mjs'
 // Local-only build for Orca 1.4.324. Keep the renderer code out of the repository.
 import {createHash} from 'node:crypto'
 import {cpSync,mkdirSync,readFileSync,writeFileSync,renameSync,rmSync} from 'node:fs'
@@ -11,11 +12,9 @@ const load = createRequire(resolve(process.env.ORCA_BOARD_BUILD_DEPS || join(roo
 const {parse} = load('acorn')
 const {analyze} = load('eslint-scope')
 const {build} = load('esbuild')
-const assets = '/Applications/Orca.app/Contents/Resources/app.asar.unpacked/out/renderer/assets'
 const card = 'BotItemCommentCard-CiASWMO_.js'
 const content = 'bot-item-status-name-BGiM3rbB.js'
 const viewer = 'NativeChatMediaViewer-m8bu-Twh.js'
-const markdown = 'CommentMarkdown-DFiW04di.js'
 const shared = 'I18nProvider-BPrCT72Y.js'
 const client = 'client-BM5Wn_0H.js'
 const diagrams = 'use-mermaid-diagram-expand-DXeuvGSm.js'
@@ -192,7 +191,7 @@ function writePackage() {
   const version = JSON.parse(readFileSync(join(root,'orca-plugin.json'),'utf8')).version
   const release = join(root,'.orca/releases',version)
   mkdirSync(release,{recursive:true,mode:0o700})
-  for (const file of ['panel','native','rail','actions.mjs','attachments.mjs','card-text.mjs','model.mjs',
+  for (const file of ['panel','native','rail','actions.mjs','attachments.mjs','card-text.mjs','model.mjs','navigation-tickets.mjs',
     'board.test.mjs','bot-badges.test.mjs','card-text.test.mjs','read-state.test.mjs',
     'detail-markdown.test.mjs','read-state.mjs','sources.mjs','task-files.mjs','worker.mjs','assets',
     '任务看板.orcaboard','orca-plugin.json']) {

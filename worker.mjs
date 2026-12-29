@@ -3,17 +3,22 @@ import {readBridge,completionState} from './read-state.mjs'
 import {collector} from './sources.mjs'
 import {openTaskFile,taskDescription} from './task-files.mjs'
 import {build,summary,badge,syncReplies} from './model.mjs'
-import {copySessionLink,standardTarget,navigate,pairedNavigation,replyHandler,showBoard} from './actions.mjs'
+import {copySessionLink,resolveNavigationTarget,navigate,pairedNavigation,replyHandler,showBoard} from './actions.mjs'
 import {markdownService} from './native/client.mjs'
-import {pluginKey,railController,railStatus,botBadgeStatus} from './rail/lifecycle.mjs'
+import {pluginKey,railController,bridgeStatus,railStatus,botBadgeStatus} from './rail/lifecycle.mjs'
 import {illustrationFor,imageChunk,imageInfo} from './attachments.mjs'
 
 export default function activate(orca) {
   const collect = collector(orca)
   const reply = replyHandler(undefined,orca.storage)
-  const rail = railController()
+  let probe=0
+  const rail = railController(undefined,status=>{
+    orca.panels.post('rail-progress',status)
+    if(!status.busy) void refresh()
+  })
   orca.panels.handle('dismissRail',()=>orca.storage.set('railDismissed',true))
   orca.panels.handle('railChange',async input=>{
+    if(input?.action?.startsWith('revoke')) navigation.cancel()
     const status = await rail.change(input)
     void refresh()
     return status
@@ -41,7 +46,7 @@ export default function activate(orca) {
   async function countsFor(next) {
     const status = await rail.status()
     // Existing rail adapters recognize the original count and tooltip format.
-    return railStatus(badge(next,english && !status.active),status)
+    return railStatus(badge(next,english),status)
   }
 
   async function publish(next, changes=[], local=false) {
@@ -53,7 +58,10 @@ export default function activate(orca) {
     if (local) native.request(changes.map(c=>c.row))
     next.counts.unread = next.rows.filter(r=>r.lane==='done' && state.seen[r.id]!==r.at).length
     const status = await countsFor(next)
-    try { await orca.host.call('statusBar.update',status) }
+    try {
+      await orca.host.call('statusBar.update',status)
+      await orca.host.call('statusBar.update',bridgeStatus(next.counts,await rail.status(),probe))
+    }
     catch {
       if (!next.problems.some(p=>p.label==='状态栏')) next.problems.push({label:'状态栏',code:'update_failed'})
     }
@@ -113,11 +121,26 @@ export default function activate(orca) {
     })
   }
 
-  const navigation = pairedNavigation(orca)
-  const bridgeReady = status=>status.active && navigation.connected()
+  const navigation = pairedNavigation(orca,(id,gen)=>!!gen && rail.windows.usable(id,gen))
+  orca.panels.handle('bridgeHello',async(input,ctx)=>{
+    if(!input?.generation) return {}
+    const {ready}=await rail.windows.update(ctx.panel.id,input.generation)
+    const status=await rail.status()
+    if(!ready || input.generation!==status.bridgeGen) return {}
+    return {token:navigation.pulse(),readSync:status.capabilities?.readSync}
+  })
+  orca.panels.handle('probeBridge',async(_,ctx)=>{
+    const result=await rail.windows.update(ctx.panel.id)
+    const status=await rail.status()
+    if(board && status.active && !result.ready)
+      await orca.host.call('statusBar.update',bridgeStatus(board.counts,status,++probe)).catch(()=>{})
+    return result
+  })
   orca.commands.register('syncRead',input=>{
     if (!input?.turns) return refresh().then(()=>'已刷新任务看板')
     return serialize(async ()=>{
+      const status=await rail.status()
+      if(!status.active || !status.capabilities?.readSync || input.generation!==status.bridgeGen) return []
       if (!board || !state || Date.now()-board.at>90000) return []
       const {changes,acknowledge} = native.accept(board.rows,input.turns)
       const updates = changes.filter(({row,read})=>(state.seen[row.id]===row.at)!==read)
@@ -125,7 +148,7 @@ export default function activate(orca) {
       return acknowledge
     }).then(acknowledge=>{
       if (!input.panelRouting) return acknowledge
-      return {acknowledge,token:navigation.pulse()}
+      return {acknowledge,token:null}
     })
   })
 
@@ -147,9 +170,9 @@ export default function activate(orca) {
     const {log,...snapshot} = summary(board,state?.seen || {})
     snapshot.rail = status
     snapshot.railDismissed = !!dismissed
-    if (!bridgeReady(snapshot.rail)) {
+    {
       snapshot.rows = snapshot.rows.map((row,i)=>{
-        const target = standardTarget(board.rows[i].jump)
+        const target = resolveNavigationTarget(board.rows[i],null,rail.windows.usable(ctx.panel.id))
         return {...row,jump:!!target,target:target?.kind || null}
       })
     }
@@ -157,11 +180,11 @@ export default function activate(orca) {
     console.info('看板读取',ctx.panel.surface,snapshot.at,snapshot.counts.needs,snapshot.counts.running,view)
     return snapshot
   })
-  orca.panels.handle('detail',async input=>{
+  orca.panels.handle('detail',async (input,ctx)=>{
     const row = find(input)
     const description = await taskDescription(row)
-    const status = await rail.status()
-    const target = jump=>bridgeReady(status) ? jump : standardTarget(jump)
+    const ready=rail.windows.usable(ctx.panel.id)
+    const target=child=>resolveNavigationTarget(row,child,ready)
     return {lane:row.lane,...description,criteria:row.criteria || '',
       urls:row.urls || [],images:imageInfo(row.question),askedAt:row.question?.askedAt || null,
       event:row.question?.event || null,actor:row.question?.actor?.kind || null,
@@ -169,7 +192,7 @@ export default function activate(orca) {
       context:row.question?.context || '',available:!!row.question?.available,
       revision:row.question?.revision || null,receipts:row.canReply ? await reply.receipts(row) : {},
       choices:row.choices || [],version:row.version ?? null,at:row.at ?? null,
-      target:target(row.jump)?.kind || null,children:(row.children || []).map(c=>({title:c.title,lane:c.lane,workspace:c.workspace || '',jump:!!target(c.jump)}))}
+      target:target(null)?.kind || null,children:(row.children || []).map((c,i)=>({title:c.title,lane:c.lane,workspace:c.workspace || '',jump:!!target(i)}))}
   })
   orca.panels.handle('openTaskFile',input=>openTaskFile(find(input),input))
   orca.panels.handle('illustration',async input=>{
@@ -182,15 +205,11 @@ export default function activate(orca) {
   orca.panels.handle('jump',async (input,ctx)=>{
     const fromLink = input.link!=null
     const task = fromLink ? linkTarget(board,input.link) : find(input)
-    const dest = input.child == null ? task.jump : task.children?.[input.child]?.jump
-    if (!input.tickets && (['session','chat'].includes(dest?.kind) || task.host!=='local')) {
-      throw new Error('看板已更新，请按 ⌘R 重新加载 Orca 窗口')
-    }
-    if (!bridgeReady(await rail.status())) {
-      if (fromLink && dest?.kind!=='chat') {
-        throw new Error('请启用看板左侧入口并重新加载 Orca 窗口，再打开原对话链接')
-      }
-      return navigate(orca,{...task,jump:standardTarget(dest)},null)
+    const ready=!!input.tickets && rail.windows.usable(ctx.panel.id)
+    const dest=resolveNavigationTarget(task,input.child,ready)
+    if(!ready) {
+      if(fromLink && !dest) throw Error('请先启用精准会话跳转才能打开此链接')
+      return navigate(orca,task,input.child)
     }
     // Even without a worktree hint, reveal an exact Bot session in this
     // window. A CLI focus on the paired Mac would leave the user behind.

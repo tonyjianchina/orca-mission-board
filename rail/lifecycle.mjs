@@ -1,3 +1,5 @@
+import {createInterface} from 'node:readline'
+import {createHash} from 'node:crypto'
 import {execFile} from 'node:child_process'
 import {constants,readFileSync,realpathSync} from 'node:fs'
 import {access} from 'node:fs/promises'
@@ -48,53 +50,184 @@ export async function findPython(probe = probePython, path = process.env.PATH ||
   return null
 }
 
-async function runRail(mode,expected) {
+export function parseRail(stdout) {
+  const info=JSON.parse(stdout.trim())
+  if (!info || typeof info!=='object') throw Error('Invalid diagnostics')
+  return info
+}
+
+async function runRail(mode,expected,options={},job={}) {
   if (!pluginKey || installationKey(root)!==pluginKey) throw Error('inactive')
-  const python = await findPython(async file=>{
-    // Apple's developer tools shim may prompt for an install on a clean Mac.
+  const python=await findPython(async file=>{
     if (file==='/usr/bin/python3') await run('/usr/bin/xcode-select',['-p'])
     await probePython(file)
   },'')
-  if (!python) throw Error('unavailable')
-  const args = ['-IB',join(root,'rail/restore.py'),mode]
-  if (expected) args.push('--expected',expected)
-  const {stdout} = await run(python,args,{timeout:24000,maxBuffer:16384,
-    env:{HOME:homedir(),PATH:'/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin'}})
-  return JSON.parse(stdout)
+  if (!python) throw Error('Python 3.9+ unavailable')
+  const args=['-IB',join(root,'rail/restore.py'),mode,'--options',JSON.stringify({...options,interactive:true})]
+  if(expected) args.push('--expected',expected)
+  return new Promise((resolve,reject)=>{
+    if(job.cancelled) return reject(Error('cancelled'))
+    const child=execFile(python,args,{maxBuffer:65536,
+      env:{HOME:homedir(),PATH:'/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin'}},(err,out)=>{
+      clearTimeout(timer)
+      try { resolve(parseRail(out)) } catch { reject(Error(job.cancelled?'cancelled':err?.message||'Invalid diagnostics')) }
+    })
+    job.cancel=()=>{
+      if(job.committing || ['revoke','revoke-revert','recover'].includes(mode)) return
+      job.cancelled=true
+      child.kill()
+    }
+    const timer=setTimeout(job.cancel,60000)
+    child.stdin.on('error',()=>{})
+    createInterface({input:child.stderr}).on('line',line=>{
+      let stage
+      try { stage=JSON.parse(line).stage } catch {return}
+      if(stage==='commit') {
+        if(job.cancelled) return
+        job.committing=true
+        clearTimeout(timer)
+        child.stdin.end(JSON.stringify({panels:job.panels?.()||[]})+'\n')
+      }
+      job.progress?.(stage)
+    })
+  })
 }
 
-// Only the panel can request a change. A confirmation applies to the exact
-// resource seen on this Mac, never to a future Orca build.
-export function railController(execute=runRail) {
-  let current = {active:false}
-  let busy = false
-  function describe(info,changed=false) {
-    return {active:info.state==='present',version:info.version,hash:info.hash,changed}
+export function bridgeStatus(counts,status,probe=0) {
+  const gen=status.active && /^[0-9a-f]{12}$/.test(status.bridgeGen) ? status.bridgeGen : '-'
+  const number=value=>Number.isSafeInteger(value) && value>0 ? Math.min(value,9999999) : 0
+  return {id:'board-bridge',visible:false,text:['MB1',gen,number(counts.needs),number(counts.unread),number(probe)].join(' '),
+    tooltip:'Mission Board v1'}
+}
+
+export function bridgeWindows(status,persist,now=Date.now) {
+  const windows=new Map()
+  let queue=Promise.resolve()
+  function mount(id) {
+    const at=now()
+    if(!windows.has(id) || at-windows.get(id).seen>=15000) windows.set(id,{since:at})
+    const win=windows.get(id)
+    win.seen=at
+    return win
   }
-  const ready = execute('audit').then(info=>{ current = describe(info) }).catch(()=>{})
+  function usable(id,generation) {
+    const w=windows.get(id),s=status()
+    return !!(s.active && s.capabilities?.navigationBridge && w && s.bridgeGen &&
+      w.event===s.installEventId && w.gen===s.bridgeGen && (!generation||generation===w.gen) && now()-w.pulse<15000)
+  }
+  function update(id,gen) {
+    if(!id) return Promise.resolve({})
+    const w=mount(id)
+    if(!gen) w.mounted=now()
+    if(gen && /^[a-f\d]{12}$/.test(gen)) Object.assign(w,{gen,pulse:now(),event:status().installEventId})
+    for(const [key,old] of windows) if(now()-old.seen>=15000) windows.delete(key)
+    const promise=queue.then(async()=>{
+      const s=status(),event=s.installEventId
+      const ready=usable(id)
+      if(!s.active || !event || !s.capabilities?.navigationBridge) return {ready:false,inactive:true}
+      let notice=false
+      if(!s.firstLaunchConfirmed) {
+        if(ready) {
+          if(await persist('confirm',event)) s.firstLaunchConfirmed=true
+        } else if(!gen && !s.noticeConsumed && now()-w.since>=6000 &&
+          (s.staleAtCommit?.includes(id) || (w.gen && w.gen!==s.bridgeGen && now()-w.pulse<15000))) {
+          if(await persist('consume',event)) {s.noticeConsumed=true;notice=true}
+        }
+      }
+      return {ready:usable(id),confirmed:!!s.firstLaunchConfirmed,notice:notice && status().active && !s.firstLaunchConfirmed}
+    })
+    queue=promise.catch(()=>{})
+    return promise
+  }
+  return {usable,update,panels:()=>[...windows].filter(([,w])=>now()-w.mounted<15000).map(([id])=>id)}
+}
+
+export function railController(execute=runRail,notify=()=>{}) {
+  let current={active:false,state:'checking'},job,revision=0
+  const failures=new Map()
+  function set(info) {
+    current={...info,active:info.active??info.state==='present'}
+    return current
+  }
+  function status() {
+    if(current.active && current.targetPath) {
+      try {
+        const consent=JSON.parse(readFileSync(current.consentPath))
+        if(consent.lastRevokedGeneration!==current.lastRevokedGeneration ||
+           createHash('sha256').update(readFileSync(current.targetPath)).digest('hex')!==current.hash)
+          current.active=false
+      } catch {current.active=false}
+    }
+    return current
+  }
+  const windows=bridgeWindows(status,async(mode,event)=>(await execute(mode,null,{event})).consumed)
+  function fingerprint(s) {return [s.version,s.electron,s.hash,s.appAsarHash].join('/')}
+  async function work(mode,input={}) {
+    const id=++revision, key=fingerprint(current)
+    const task={panels:windows.panels,progress:stage=>{
+      if(id===revision) {current.stage=stage;notify(current)}
+    }}
+    job=task
+    current={...current,busy:true,stage:'checking'}
+    notify(current)
+    try {
+      const result=await execute(mode,current.hash,{...input,version:current.version,appAsarHash:current.appAsarHash},task)
+      if(id!==revision) return current
+      if(result.error) {
+        const permanent=/analyzer_missing|unqualified|shape|budget|ambiguous|binding|explicit restore/.test(result.reason)
+        failures.set(key,permanent?Infinity:Date.now()+60000)
+      } else failures.delete(key)
+      return set({...result,changed:!result.error})
+    } catch(error) {
+      if(id===revision) {
+        failures.set(key,Date.now()+60000)
+        set({...await execute('audit').catch(()=>({active:false})),reason:error.message})
+      }
+      return current
+    } finally {
+      if(job===task) {job=null;notify(current)}
+    }
+  }
+  const ready=execute('audit').then(async info=>{
+    set(info)
+    if(info.scope==='auto-heal-mac' && info.hash) {
+      const next=set(await execute('coordinate'))
+      if(next.forward && next.qualified && !next.pausedReason && !next.backoff && next.state!=='unrecognized-reconstructable')
+        void work('auto')
+    }
+  }).catch(error=>set({state:'needs-diagnostic',reason:error.message,active:false}))
   return {
-    async status() { await ready; return current },
+    windows,status:async()=>{await ready;return status()},
     async change(input) {
       await ready
-      if (busy || !current.hash || input?.confirm!==true || input.hash!==current.hash ||
-          input.action!==(current.active?'revert':'enable')) throw Error('活动栏状态已变化，请刷新')
-      busy = true
-      try {
-        current = describe(await execute(input.action,current.hash),true)
+      const mode=input?.action
+      if(mode==='cancel') {
+        if(job && !job.committing) {if(job.cancel)job.cancel();else job.cancelled=true}
         return current
-      } catch {
-        try { current = describe(await execute('audit')) } catch { current = {active:false} }
-        throw Error('无法更改活动栏，请继续从状态栏打开看板')
-      } finally { busy = false }
+      }
+      if(mode==='retry' && !job) {
+        failures.delete(fingerprint(current))
+        return set(await execute('audit'))
+      }
+      const revoke=['revoke','revoke-revert'].includes(mode)
+      if(input?.confirm!==true || !['enable','grant','revert','revoke','revoke-revert','recover'].includes(mode) ||
+          (!revoke && (job || (mode!=='recover' && (!current.hash || input.hash!==current.hash)))) ||
+          (mode==='enable' && (current.active || failures.get(fingerprint(current))>Date.now()))) throw Error('活动栏状态已变化，请刷新')
+      if(mode==='recover' && (current.state!=='pending-recovery'||current.transaction==='conflict-manual-recovery'))
+        throw Error('活动栏状态已变化，请刷新')
+      if(revoke) {
+        current.active=false
+        if(job && !job.committing) job.cancel?.()
+      }
+      const promise=work(mode,input)
+      if(execute===runRail) {void promise;return current}
+      return promise
     }
   }
 }
 
 export function railStatus(status,rail) {
-  if (rail.active) {
-    // A window already showing the button hides this item via entry.js.
-    status.tooltip = status.tooltip.replace('打开跨主机任务看板 · ','打开跨主机任务看板 · 活动栏 · ').slice(0,256)
-  }
+  if (rail.active) status.tooltip=('[MB] '+status.tooltip).slice(0,256)
   return status
 }
 
