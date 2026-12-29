@@ -1,0 +1,205 @@
+// Only parse and link renderer modules. Never evaluate the graph.
+const fs = require('node:fs')
+const path = require('node:path')
+const vm = require('node:vm')
+const assert = require('node:assert/strict')
+const acorn = require('acorn')
+const scope = require('eslint-scope')
+const parse = code=>acorn.parse(code,{ecmaVersion:'latest',sourceType:'module',ranges:true})
+const analyze = ast=>scope.analyze(ast,{ecmaVersion:2022,sourceType:'module',fallback:'iteration'})
+const literal = n=>n?.type==='TemplateLiteral' && !n.expressions.length ? n.quasis[0].value.cooked : n?.value
+const prop = n=>n?.property?.name
+const key = n=>n.key?.name ?? literal(n.key)
+function nodes(root, type) {
+  const out=[]
+  function walk(n) {
+    if (!n?.type) return
+    if (!type || type===n.type) out.push(n)
+    for (const v of Object.values(n)) {
+      if (Array.isArray(v)) v.forEach(walk)
+      else if (v?.type) walk(v)
+    }
+  }
+  walk(root)
+  return out
+}
+function one(values,label) {
+  assert.equal(values.length,1,label)
+  return values[0]
+}
+const calls = n=>nodes(n,'CallExpression')
+const has = (node,value)=>nodes(node).some(n=>literal(n)===value)
+const imported = (ast,file,name)=>one(ast.body.filter(n=>n.type==='ImportDeclaration' && n.source.value===file)
+  .flatMap(n=>n.specifiers).filter(n=>n.imported?.name===name),'import '+file+' '+name).local.name
+function exportsOf(ast) {
+  return ast.body.filter(n=>n.type==='ExportNamedDeclaration' && !n.source).flatMap(n=>n.specifiers)
+}
+const direct = (ast,name)=>one(exportsOf(ast).filter(s=>s.local.name===name),'direct export '+name).exported.name
+function links(ast) {
+  const s=analyze(ast)
+  const top=s.scopes[1].set
+  const refs=new Map()
+  for (const v of top.values()) for (const r of v.references) refs.set(r.identifier,v)
+  return {s,top,refs}
+}
+function discover(base,paths,read,version) {
+  const app=parse(base), appLinks=links(app)
+  const chunk = prefix=>one(paths.filter(p=>p.startsWith('./'+prefix+'-') && p.endsWith('.js') &&
+    !p.startsWith('./worktree-activation-visit-')),prefix)
+  const provider=chunk('I18nProvider'), work=chunk('worktree-activation')
+  const open=chunk('open-existing-structured-session')
+  const w=parse(read(work)), o=parse(read(open))
+  const getFn=(ast,name)=>one(ast.body.filter(n=>n.type==='FunctionDeclaration' && n.id.name===name),'function '+name)
+  const mapping=name=>one(nodes(w,'Property').filter(p=>key(p)===name),name).value.body.name
+  const wrapper=mapping('activateAndRevealWorkspace')
+  const wrap=getFn(w,wrapper).body.body[0].argument
+  const inner=wrap.arguments[0]
+  assert(inner.type==='CallExpression' && wrap.arguments.length===1 && inner.arguments.length===1 &&
+    inner.arguments[0].type==='SpreadElement' && inner.arguments[0].argument.name===getFn(w,wrapper).params[0].argument.name)
+  assert.equal(inner.callee.name,mapping('activateAndRevealWorkspaceWithOutcome'))
+  assert(has(getFn(w,wrap.callee.name),'opened'))
+  const branch=getFn(w,inner.callee.name)
+  assert(has(branch,'folder'))
+  const fork=one(nodes(branch,'ConditionalExpression'),'workspace dispatch')
+  assert.equal(fork.consequent.callee.name,mapping('activateAndRevealFolderWorkspaceWithOutcome'))
+  assert.equal(fork.alternate.callee.name,mapping('activateAndRevealWorktreeWithOutcome'))
+  const workspace=imported(app,work,direct(w,wrapper))
+  const appCalls=calls(app)
+  const uses=(name,predicate)=>appCalls.some(c=>c.callee.name===name &&
+    appLinks.refs.get(c.callee)===appLinks.top.get(name) && predicate(c.arguments))
+  const fields=(obj,...keys)=>keys.every(k=>obj?.properties?.some(p=>key(p)===k))
+  assert(uses(workspace,a=>a.length===2 && fields(a[1],'navigationIntent')),'workspace call')
+  const ol=links(o)
+  const reveal=one(o.body.filter(f=>f.type==='FunctionDeclaration' && f.async &&
+    calls(f).some(c=>c.arguments.some(a=>literal(a)==='agentSession.reveal'))),'reveal')
+  assert(calls(reveal).some(c=>{
+    const fn=ol.refs.get(c.callee)?.defs[0]?.node
+    return fn?.type==='FunctionDeclaration' && has(fn,'workspace-missing') &&
+      c.arguments.some(a=>prop(a)==='refusal')
+  }),'reveal refusal')
+  const inventory=one(o.body.filter(n=>n.type==='VariableDeclaration').flatMap(n=>n.declarations)
+    .filter(d=>fields(d.init,'activate','tabs','refresh','reveal')),'inventory')
+  const field=k=>inventory.init.properties.find(p=>key(p)===k).value
+  assert(field('activate').type==='Identifier' && ol.refs.has(field('activate')))
+  for (const k of ['tabs','refresh']) assert(['ArrowFunctionExpression','FunctionExpression'].includes(field(k).type))
+  assert.equal(ol.refs.get(field('reveal'))?.defs[0]?.node,reveal)
+  const result={open,reveal:direct(o,reveal.id.name),inventory:direct(o,inventory.id.name),workspace}
+  if (version==='1.4.324' && provider==='./I18nProvider-BPrCT72Y.js') {
+    // Older build predates the unified switcher. Its aliases are pinned to
+    // the signed provider and cross-checked against the importing module.
+    result.store=imported(app,provider,'ct')
+    result.host=imported(app,provider,'VW')
+    const focus=app.body.find(n=>n.source?.value===provider)?.specifiers.find(s=>s.imported.name==='Sj')
+    if (focus && uses(focus.local.name,a=>a.length===1 && prop(a[0])==='id') && ['agentStatusByPaneKey','unreadAgentCompletionPanes','acknowledgedAgentsByPaneKey','manuallyUnreadTurnsByPaneKey']
+      .every(k=>read(provider).includes(k))) result.focus=focus.local.name
+  } else {
+    const file=chunk('structured-agent-session-tab-activation')
+    const tab=parse(read(file)), tl=links(tab)
+    const activate=one(tab.body.filter(f=>f.type==='FunctionDeclaration' &&
+      ['focusGroup','activateTab','setActiveTabType'].every(k=>calls(f).some(c=>prop(c.callee)===k &&
+        (k!=='setActiveTabType'||literal(c.arguments[0])==='agent-session')))),'activateTab')
+    const receiver=one(nodes(activate,'VariableDeclarator').filter(d=>prop(d.init?.callee)==='getState'),'store receiver')
+    for (const method of ['focusGroup','activateTab','setActiveTabType'])
+      assert(calls(activate).some(c=>prop(c.callee)===method && c.callee.object.name===receiver.id.name))
+    const rpc=calls(activate).some(c=>{
+      const f=tl.refs.get(c.callee)?.defs[0]?.node
+      return f?.type==='FunctionDeclaration' && calls(f).some(b=>literal(b.arguments[1])==='session.tabs.activate')
+    })
+    assert(rpc,'remote activation')
+    const state=receiver
+    const host=one(calls(activate).filter(c=>c.callee.type==='Identifier' && c.arguments.length===2 &&
+      c.arguments[0].name===state.id.name && c.arguments[1].type==='Identifier' && tl.refs.has(c.callee)),'tab host')
+    function fromProvider(id) {
+      const def=tl.refs.get(id).defs[0]
+      assert.equal(def.parent.source.value,provider)
+      return imported(app,provider,def.node.imported.name)
+    }
+    result.store=fromProvider(state.init.callee.object)
+    result.host=fromProvider(host.callee)
+    result.tab=imported(app,file,direct(tab,activate.id.name))
+    assert(uses(result.tab,a=>fields(a[0],'worktreeId','tabId')),'tab call')
+  }
+  assert(uses(result.host,a=>a.length===2 && a[0].type==='Identifier' && a[1].type==='Identifier'),'host call')
+  assert(nodes(app,'MemberExpression').some(n=>['activeWorktreeId','unifiedTabsByWorktree'].includes(prop(n)) &&
+    prop(n.object?.callee)==='getState' && appLinks.refs.get(n.object.callee.object)===appLinks.top.get(result.store)),'store fields')
+  const providerAst=parse(read(provider))
+  const maps=nodes(providerAst,'Property').filter(p=>key(p)==='latestSessionTabsSnapshotByWorktree')
+  if (maps.length) {
+    const name=direct(providerAst,one(maps,'frame cursor').value.body.name)
+    const slot=app.body.find(n=>n.source?.value===provider)?.specifiers.find(s=>s.imported.name===name)
+    if(slot) result.frames=slot.local.name
+  }
+  return result
+}
+function audit(base,candidate,b) {
+  const before=links(parse(base)), ast=parse(candidate), after=links(ast)
+  const names=s=>new Set(s.globalScope.through.map(ref=>ref.identifier.name))
+  const old=names(before.s)
+  assert.deepEqual([...names(after.s)].filter(n=>!old.has(n)),[],'new global')
+  assert(!before.top.has('useLocalMissionBoardRail'))
+  assert.deepEqual([...after.top.keys()].filter(k=>!before.top.has(k)),['useLocalMissionBoardRail'])
+  const call=after.top.get('useLocalMissionBoardRail').defs[0].node.init
+  const params=['__mbStore','__mbActivateWorktree','__mbTabHost','__mbActivateTab','__mbFocusInput','__mbFrames']
+  assert.deepEqual(call.callee.params.map(n=>n.name),params)
+  assert.equal(call.arguments.length,params.length)
+  for (const s of after.s.scopes) if(s.block!==call.callee)
+    for (const p of params) assert(!s.set.has(p),'shadowed factory parameter')
+  ;[b.store,b.workspace,b.host,b.tab,b.focus,b.frames].forEach((name,i)=>{
+    const a=call.arguments[i]
+    if (!name) return assert.equal(literal(a),null)
+    assert.equal(a.name,name,'factory binding')
+    assert(before.top.has(name) && after.refs.get(a)===after.top.get(name),'unbound argument')
+  })
+  const imports=ast=>nodes(ast,'ImportExpression').map(n=>literal(n.source)??'<expression>').sort()
+  assert.deepEqual(imports(ast),[...imports(parse(base)),b.open].sort(),'dynamic edges')
+  return {globals:old.size}
+}
+async function graph(config,source) {
+  const {root,entry,file,status,bindings:b}=config
+  const modules=new Map(), edges=[], paired=new Set(), rails=[]
+  const resolve=(parent,name)=>{
+    const ref=path.normalize(path.join(path.dirname(parent),name))
+    assert(name.startsWith('.') && !ref.startsWith('..'))
+    return ref
+  }
+  function load(id) {
+    if (!modules.has(id)) {
+      const code=id===file?source:fs.readFileSync(path.join(root,id),'utf8')
+      if (code.includes('appRail.navigationLabel') && code.includes('appRail.more')) rails.push(id)
+      if (code.includes('paired-chat-tab-reply-')) {
+        for(const m of code.matchAll(/["'`](\.\.?\/paired-chat-tab-reply-[\w-]+\.js)["'`]/g))
+          paired.add(resolve(id,m[1]))
+      }
+      modules.set(id,new vm.SourceTextModule(code,{identifier:id}))
+    }
+    return modules.get(id)
+  }
+  async function link(id) {
+    const mod=load(id)
+    if (mod.status==='unlinked') await mod.link((spec,parent)=>{
+      const child=resolve(parent.identifier,spec)
+      edges.push([parent.identifier,child])
+      return load(child)
+    })
+  }
+  await link(entry)
+  assert.deepEqual(rails,[file])
+  await link(resolve(file,b.open))
+  await link(status)
+  for (const id of paired) await link(id)
+  const exports=[...modules].map(([id,m])=>[id,Object.getOwnPropertyNames(m.namespace).sort()]).sort()
+  return {edges:[...new Set(edges.map(e=>JSON.stringify(e)))].sort(),exports}
+}
+async function main(c) {
+  const base=fs.readFileSync(c.baseline,'utf8')
+  if (!c.bindings) return discover(base,c.paths,n=>fs.readFileSync(path.join(c.root,path.dirname(c.file),n),'utf8'),c.version)
+  const target=path.join(c.root,c.file)
+  const candidate=fs.readFileSync(target,'utf8')
+  const scope=audit(base,candidate,c.bindings)
+  const a=await graph(c,base), b=await graph(c,candidate)
+  assert.deepEqual(b,a,'static graph changed')
+  return {...scope,edges:b.edges.length,files:b.exports.map(e=>e[0])}
+}
+module.exports={discover,audit,graph}
+if(require.main===module && process.argv[2]) main(JSON.parse(fs.readFileSync(process.argv[2],'utf8')))
+  .then(value=>console.log(JSON.stringify(value))).catch(e=>{console.error(e.message.slice(0,300),e.stack.split('\n').slice(-5));process.exitCode=1})
