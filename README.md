@@ -29,25 +29,19 @@ Agent status notifications (`agent:read`) and workspace changes trigger a refres
 
 Normal use needs no terminal commands, package downloads or edits to Orca.app. The plugin runs as a **trusted worker** with your account’s access. It calls the bundled Orca CLI and host API to read workspaces, agents and bot items on local and paired hosts. A reply goes to the selected session through Orca. Opening the full board creates a dedicated editor file and hides that folder from the project list. Read markers, unread summaries, delivery receipts and layout preferences use plugin storage. There is no analytics service.
 
-## Keep the button on the left
+## Activity bar and upgrade recovery
 
-Open Mission Board and choose **Keep icon on left → Turn on** in the footer. A macOS button appears in the free space just below **Customize**. The red badge shows items needing attention. Click to open the full editor. The preference follows the same plugin installation across app updates. If a legacy button is already visible, the new one stays out of the way.
+Choose **Activity bar → Install button and restore after upgrades** in the board footer. This adds the button below **Customize** in Orca's own toolbar, enables exact navigation and includes model switching on compatible builds. The red badge counts requests, then switches to orange for unread results when requests reach zero. Click to open the full board.
 
-- **Requirements** — The plugin compiles **Mission Board Button** locally from the bundled Objective-C source using Xcode Command Line Tools. The helper needs macOS Accessibility access to locate the toolbar. This system permission may apply to Orca itself or to the helper. Only grant it to an app you trust. After a signature change, check **System Settings → Privacy & Security → Accessibility**, then retry.
-- **Visibility** — The button occupies a verified empty slot on the active main window. It hides when the App Rail is collapsed, a menu covers the slot or there is too little room. Check the footer for details. This independent button does not take screenshots, simulate clicks, edit Orca.app or add a login item. Orca's Customize menu cannot reorder it. The bottom-left counts remain available.
-- **Removal** — Choose **Left icon → Turn off** to stop the helper and remove the current cached executable. Disabling or uninstalling the plugin stops the process. After uninstalling directly, you may remove the corresponding plugin directory under `~/Library/Application Support/orca/mission-board/resident/` with Orca closed. Manage system permissions separately.
+The embedded button replaces the separate floating helper and needs no macOS Accessibility permission. If you previously enabled only the floating button, confirm installation here. Existing recovery grants appear in the same menu.
 
-## Optional exact navigation and diagnostics
-
-The independent button needs no additional shortcut integration. Any permission already given for automatic recovery of the optional integration remains separate. Manage it under **Shortcut & diagnostics**.
+The plugin checks Orca on startup. With automatic recovery enabled, it checks bundle metadata every minute while running. It verifies compatible upgrades on an isolated copy before restoring the button and retries temporary verification failures up to three times. If the window loaded the old interface, save your draft and use **View → Reload** or press ⌘R.
 
 Basic mode works on Orca 1.4.323 and later. It can request a Bot chat or open the owning workspace. On a paired Mac, a CLI request only confirms dispatch. Copying links works independently. Reopening a link without a card requires exact navigation.
 
-Starting in v1.6.2, open **Shortcut & diagnostics** and select **Enable exact navigation and recover after upgrades**. Once installation passes verification, the board saves your choice for this Mac. On startup after a compatible Orca 1.4.x upgrade, it checks the new build and attempts to restore navigation. Look for **Automatic recovery is on for this Mac** to confirm.
-
 Choose **Enable for this build only** for a single installation. Updating the plugin preserves earlier choices, including revocations. If exact navigation is already active, choose **Allow automatic recovery after upgrades** to opt in without reinstalling it.
 
-In v1.6.3, **Original chat** asks Orca to select the chat in the window that owns its workspace or detached tab. For an older integration, open **Shortcut & diagnostics** and choose **Update cross-window navigation** or **Update cross-window navigation and model switching**, then **View → Reload** in the board window.
+In v1.6.3, **Original chat** asks Orca to select the chat in the window that owns its workspace or detached tab. For an older integration, open **Activity bar** and choose **Update cross-window navigation** or **Update cross-window navigation and model switching**, then **View → Reload** in the board window.
 
 Recovery requires a strictly newer Orca 1.4.x release, a qualified Electron and generator pair, matching plugin identity and permissions, and all profiles enabled. Reinstalls, downgrades or uncertain continuity pause automatic recovery. Same-version replacements and external removal require explicit action. Orca 1.5.x, 2.x and unqualified runtimes stay in basic mode. This release installs no login item or additional Bot badge patch.
 
@@ -73,7 +67,7 @@ The integration checks the native picker and session controls together. Orca 1.4
 
 Changing agents stages a selection for the next message. You can cancel the selection before sending. Orca determines which agent actually runs. Changing the owner's Bot Home chat can also change the Bot's default for new chats, automations and groups. The board asks for a second confirmation there.
 
-If cross-window navigation already works, choose **Shortcut & diagnostics → Update to enable model switching** and reload the window. Updating changes the renderer and invalidates strict signature verification. Basic replies remain available without this integration.
+If cross-window navigation already works, choose **Activity bar → Update to enable model switching** and reload the window. Updating changes the renderer and invalidates strict signature verification. Basic replies remain available without this integration.
 
 Version 1.7.0 requests `agent:read` for status updates. Review the plugin permissions during the upgrade. If automatic recovery is paused, review the source and permissions, then choose **Allow automatic recovery after upgrades** to opt in again. Updating navigation or the model picker alone never grants recovery.
 

@@ -767,11 +767,11 @@ body:has(:is(#sidebarGrip,#drawerGrip).dragging) {user-select:none;cursor:col-re
 .chat-document .html-preview {padding:12px;max-height:320px;overflow:auto;background:white;color:#222}
 .chat-document [hidden] {display:none!important}
 
-#railOffer,#residentOffer {padding:9px var(--gutter);background:var(--selection);border-top:1px solid var(--line);font-size:12px}
-#railNote,#residentNote {flex:1 1 240px;color:var(--copy)}
-#railClose,#residentClose {border:0;font-size:16px;color:var(--sub)}
-#residentToggle {color:var(--blue)}
-#residentToggle[data-problem] {color:var(--destructive,#c52c32)}
+#railOffer {padding:9px var(--gutter);background:var(--selection);border-top:1px solid var(--line);font-size:12px}
+#railNote {flex:1 1 240px;color:var(--copy)}
+#railClose {border:0;font-size:16px;color:var(--sub)}
+#railToggle {color:var(--blue)}
+#railToggle[data-problem] {color:var(--destructive,#c52c32)}
 #railResult {color:var(--sub)}
 :lang(en).lane.done .lane-head {flex-wrap:wrap;gap:3px 6px}
 @container board (max-width:1000px) {

@@ -2,6 +2,92 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {railController} from './lifecycle.mjs'
 import {standardTarget,navigate} from '../actions.mjs'
+import {setImmediate as settle} from 'node:timers/promises'
+
+test('运行中换包只在新版本通过协调检查后恢复一次，撤销后停止检查',async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  const calls=[]
+  let stamp='324'
+  const initial={scope:'auto-heal-mac',version:'1.4.324',hash:'A',qualified:true,active:true}
+  const rail=railController(async (mode,hash,options)=>{
+    calls.push(mode)
+    if(mode==='revoke') return {scope:'revoked',active:false}
+    if(mode==='auto') {
+      assert.equal(hash,'B')
+      assert.equal(options.version,'1.4.326')
+      return {...initial,version:options.version,hash:'C'}
+    }
+    if(stamp==='326') return {...initial,active:false,version:'1.4.326',hash:'B',forward:true}
+    return initial
+  },()=>{},()=>stamp)
+  t.after(()=>rail.dispose())
+  await rail.status()
+  const tick=async value=>{
+    stamp=value
+    t.mock.timers.tick(60000)
+    await settle()
+  }
+  await tick('324')
+  await tick(null)
+  assert.deepEqual(calls,['audit','coordinate'])
+  await tick('same-version-replacement')
+  await tick('326')
+  await tick('326')
+  assert.deepEqual(calls,['audit','coordinate','coordinate','coordinate','auto'])
+  assert.equal((await rail.status()).hash,'C')
+  await rail.change({action:'revoke',confirm:true})
+  await tick('327')
+  assert.equal(calls.at(-1),'revoke')
+})
+
+test('暂时失败有界重试，永久失败等待下一次换包',async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  for(const permanent of [false,true]) {
+    let checks=0,stamp='326'
+    const rail=railController(async mode=>{
+      if(mode==='coordinate') checks++
+      assert.notEqual(mode,'auto')
+      return {scope:'auto-heal-mac',qualified:true,forward:true,backoff:true,permanent}
+    },()=>{},()=>stamp)
+    await rail.status()
+    for(let i=0;i<5;i++) {
+      t.mock.timers.tick(60000)
+      await settle()
+    }
+    assert.equal(checks,permanent?1:4)
+    stamp='327'
+    t.mock.timers.tick(60000)
+    await settle()
+    assert.equal(checks,permanent?2:5)
+    rail.dispose()
+  }
+})
+
+test('升级检查期间撤销或停用，看板丢弃迟到的恢复结果',async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  for(const stop of ['dispose','revoke']) {
+    let finish,stamp='324'
+    const calls=[]
+    const grant={scope:'auto-heal-mac',qualified:true,hash:'A'}
+    const rail=railController(async mode=>{
+      calls.push(mode)
+      if(mode==='revoke') return {scope:'revoked',active:false}
+      if(stamp==='326') return new Promise(resolve=>{finish=resolve})
+      return grant
+    },()=>{},()=>stamp)
+    await rail.status()
+    stamp='326'
+    t.mock.timers.tick(120000)
+    if(stop==='dispose') rail.dispose()
+    else await rail.change({action:'revoke',confirm:true})
+    finish({...grant,forward:true})
+    await settle()
+    assert.equal(calls.filter(mode=>mode==='coordinate').length,2)
+    assert.ok(!calls.includes('auto'))
+    if(stop==='revoke') assert.equal((await rail.status()).scope,'revoked')
+    rail.dispose()
+  }
+})
 
 test('every startup is read-only, including upgrades and unavailable helpers',async()=>{
   for (const state of ['present','available',null]) {

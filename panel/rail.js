@@ -40,7 +40,8 @@ export function railControls(request) {
   function display() {
     toggle.hidden=false
     const warn=status.error || status.state==='pending-recovery' || status.transaction==='conflict-manual-recovery'
-    toggle.textContent=tr('入口与诊断','Shortcut & diagnostics')+(warn?tr(' · 需处理',' · Check setup'):'')
+    toggle.textContent=tr('左侧入口','Activity bar')+(warn?tr(' · 需处理',' · Check setup'):'')
+    toggle.toggleAttribute('data-problem',!!warn)
     box.hidden=!shown
     toggle.setAttribute('aria-expanded',String(shown))
     const s=status
@@ -57,7 +58,8 @@ export function railControls(request) {
     const state=conflict?s.transaction:s.state
     const description=labels[state]?tr(...labels[state]):state
     note.textContent=[s.version,s.electron && 'Electron '+s.electron,description,
-      s.active?tr('已启用，按窗口连接','Enabled per window'):tr('基础模式','Basic mode'),
+      s.active?tr('左侧入口与精准跳转已安装','Activity bar button and exact navigation installed'):tr('基础模式','Basic mode'),
+      enable && tr('在「自定义」下方加入看板按钮，同时启用精准跳转。','Add the board below Customize and enable exact navigation.'),
       enable && !unsupported && tr('兼容版本启用后可在回复时切换模型。','Compatible builds also support model switching when replying.'),
       s.qualified===false && tr('运行时未准入','Runtime not qualified'),
       s.disabled && tr('恢复已暂停，显式启用会清除暂停标记','Recovery disabled. Enabling clears both stop flags.'),
@@ -71,8 +73,8 @@ export function railControls(request) {
         : s.pausedReason,s.stage,s.reason,
       tr('启用会备份并修改 Orca.app 脚本，严格签名校验将失败。卸载前请还原。','Enabling backs up and changes Orca.app. Strict signature verification will fail. Restore before uninstalling.')
     ].filter(Boolean).join(' · ')
-    const primary=recovering ? tr('启用精准跳转','Enable exact navigation')
-      : tr('启用精准跳转并在升级后自动恢复','Enable exact navigation and recover after upgrades')
+    const primary=recovering ? tr('安装左侧入口','Install button')
+      : tr('安装左侧入口并在升级后自动恢复','Install button and restore after upgrades')
     control('railConfirm',s.active?tr('撤销并还原','Revoke and restore'):primary,
       s.active?'revoke-revert':recovering?'enable':'enable-auto',s.active?restore:enable)
     const updateLabel=upgrade?.navigation && upgrade.picker
@@ -99,8 +101,6 @@ export function railControls(request) {
   return next=>{
     if(sending || !next) return
     status=next
-    // A background check can update the diagnostic label, never open a
-    // second disclosure while the user is confirming the resident button.
     display()
   }
 }

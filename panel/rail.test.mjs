@@ -36,7 +36,7 @@ test('English UI, one explicit confirmation and optional undo',async t=>{
   display({hash:'A',active:false,qualified:true,state:'factory',generation:0})
   assert.ok($('railOffer').hidden)
   $('railToggle').click()
-  assert.match($('railConfirm').textContent,/Enable exact navigation and recover after upgrades/)
+  assert.match($('railConfirm').textContent,/Install button and restore after upgrades/)
   assert.ok($('railConfirm').classList.contains('primary') && $('railAuto').hidden && !$('railOnce').hidden)
   await Promise.all([$('railConfirm').onclick(),$('railConfirm').onclick()])
   assert.deepEqual(calls,[['railChange',{action:'enable-auto',confirm:true,hash:'A',clearDisabled:true,generation:0}]])

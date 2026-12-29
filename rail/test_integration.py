@@ -28,7 +28,8 @@ class MacClone(unittest.TestCase):
             subprocess.run(['/bin/cp','-cR',source.app,app],check=True)
             self.assertNotIn(app.resolve(),(source.app,APP))
             lab=Control(app,root/'state',probe=lambda:dict(pluginKey='lab.mission-board',
-                pluginVersion='1.7.0',pluginContentHash='isolated',installedAt=1,machineId='lab',
+                pluginVersion=json.loads((HERE.parent/'orca-plugin.json').read_bytes())['version'],
+                pluginContentHash='isolated',installedAt=1,machineId='lab',
                 publisher='lab',sourceKind='git',sourceOrigin='repo',policyVersion=1,capabilityHash='test'))
             before=action(lab,'audit')
             self.assertEqual(before['state'],expected)
