@@ -47,7 +47,7 @@ Starting in v1.6.2, open **Shortcut & diagnostics** and select **Enable exact na
 
 Choose **Enable for this build only** for a single installation. Updating the plugin preserves earlier choices, including revocations. If exact navigation is already active, choose **Allow automatic recovery after upgrades** to opt in without reinstalling it.
 
-In v1.6.3, **Original chat** asks Orca to select the chat in the window that owns its workspace or detached tab. If exact navigation was already enabled, choose **Shortcut & diagnostics → Update cross-window navigation**, then **View → Reload** in the board window. This preserves the current recovery preference.
+In v1.6.3, **Original chat** asks Orca to select the chat in the window that owns its workspace or detached tab. For an older integration, open **Shortcut & diagnostics** and choose **Update cross-window navigation** or **Update cross-window navigation and model switching**, then **View → Reload** in the board window.
 
 Recovery requires a strictly newer Orca 1.4.x release, a qualified Electron and generator pair, matching plugin identity and permissions, and all profiles enabled. Reinstalls, downgrades or uncertain continuity pause automatic recovery. Same-version replacements and external removal require explicit action. Orca 1.5.x, 2.x and unqualified runtimes stay in basic mode. This release installs no login item or additional Bot badge patch.
 
@@ -64,6 +64,18 @@ python3 -IB rail/restore.py revoke-revert
 ```
 
 Use `revoke` to stop access without changing the application or `revert` for an independent restore. In `conflict-manual-recovery`, preserve the control directory and displaced files. Automatic writes stop. An unknown reconstructable patch only allows explicit restore. A corrupted script cannot be restored automatically.
+
+## Choose a model for a reply
+
+With the optional integration active on a supported build, click the current model beside **Reply**. For an **Other** answer, focus the text box to reveal the control. This opens Orca’s own model picker. Search for a model or agent, then adjust reasoning and Fast mode where available. Closing the picker applies your selection to the original conversation. Your draft stays in place until you send it.
+
+The integration checks the native picker and session controls together. Orca 1.4.326 supports both. On 1.4.324 or when these checks fail, the sidebar keeps ordinary replies available and hides the model control.
+
+Changing agents stages a selection for the next message. You can cancel the selection before sending. Orca determines which agent actually runs. Changing the owner's Bot Home chat can also change the Bot's default for new chats, automations and groups. The board asks for a second confirmation there.
+
+If cross-window navigation already works, choose **Shortcut & diagnostics → Update to enable model switching** and reload the window. Updating changes the renderer and invalidates strict signature verification. Basic replies remain available without this integration.
+
+Version 1.7.0 requests `agent:read` for status updates. Review the plugin permissions during the upgrade. If automatic recovery is paused, review the source and permissions, then choose **Allow automatic recovery after upgrades** to opt in again. Updating navigation or the model picker alone never grants recovery.
 
 ## Copy and open a chat link
 

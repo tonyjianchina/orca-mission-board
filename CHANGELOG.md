@@ -1,3 +1,11 @@
+# v1.7.0 (unreleased)
+
+- Open Orca’s native model picker from the reply sidebar on compatible builds. Search models and agents, adjust reasoning and Fast mode, and keep the current draft. Stage or cancel a different agent for the next message. Require a separate confirmation for Bot Home defaults.
+- Reuse the optional exact navigation integration and keep ordinary replies available in basic mode. On the same Orca version, update the integration explicitly from **Shortcut & diagnostics** and reload the window. The update preserves recovery settings and changes the renderer, which invalidates strict application signature verification.
+- Follow Orca’s Bot folders and pinned order. Search and collapse folders, and distinguish Bots with identical names on the same host.
+- Refresh on agent and workspace events. Poll visible panels more often, reuse recent task data and slow down when hidden or after failures. This version requests `agent:read` for status events.
+- Keep cross-window navigation during bridge updates. Offer model selection on supported builds and keep ordinary replies on Orca 1.4.324.
+
 # v1.6.3 (unreleased)
 
 - Route Original chat to the existing Orca window when the workspace or chat tab has been opened separately. Check the host and session before switching windows.

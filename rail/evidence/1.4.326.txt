@@ -1,20 +1,11 @@
-2026-12-29 · Isolated Orca 1.4.326 · Electron 45.8.2 · generator 1.6.3
+2026-12-29 · Isolated Orca 1.4.326 · Electron 45.8.2 · generator 1.7.0
 python3 -B rail/test_loader.py
-Tier A 172 modules 608 edges 64 global names
-test_loader.cjs {"electron":"45.8.2","name":"App-DM-Zh-lH.js","disk":1359402,"asarStat":1359402,"asarFs":1359402,"urlBytes":1359402,"sha256":"1ff722d5ac1c41aeb8882a43b4bb2f7260020978999289039097b982ed598d0c","diskPrefix":true,"end":"     /*mission-board:end*/"}
-initial Electron file protocol modules: 172
-{"electron":"45.8.2","name":"App-DM-Zh-lH.js","disk":1359402,"asarStat":1359402,"asarFs":1359402,"urlBytes":1359402,"sha256":"1ff722d5ac1c41aeb8882a43b4bb2f7260020978999289039097b982ed598d0c","diskPrefix":true,"end":"     /*mission-board:end*/"}
-repeat Electron file protocol modules: 172
+App-DM-Zh-lH.js 1359402 bytes on disk, via ASAR and via the Electron file protocol
+Tier A 368 modules 1436 edges 64 global names
+initial Electron file protocol modules: 368
+repeat Electron file protocol modules: 368
 test_entry.cjs Verified dependency paths: 1648
-more placement, counts, command, fallback and cleanup passed
-customize placement, counts, command, fallback and cleanup passed
-more placement, counts, command, fallback and cleanup passed
-customize placement, counts, command, fallback and cleanup passed
 Navigation passed 60 cases, 238 assertions
-test_cold_start.cjs Hidden window created
-Ready to paint
-Orca entry loaded true
-Nonblank renderer frame
-Bridge mounted a23eabbf9d10
-COLD_START_PASS a23eabbf9d10
-Isolated cold start used a disposable home and a hidden window. The development host logged a missing native keyboard helper. Navigation cases use a controlled window ownership snapshot and selection receipt.
+The development host reported a missing native keyboard helper.
+Window ownership and selection receipts in the navigation suite are controlled fixtures.
+Factory baseline, COLD_START_PASS af869a11634b

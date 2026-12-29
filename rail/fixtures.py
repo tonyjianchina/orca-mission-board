@@ -59,7 +59,9 @@ BINDINGS=dict(store='planet',workspace='travel',host='ownerKey',tab='selectChat'
               open='./open-existing-structured-session-N327.js',reveal='restore',inventory='inventory')
 
 
-DEFAULT_LAZY=1300
+# Keep the synthetic table smaller than the 1648 and 1651 real paths.
+# test_exact_budget separately covers zero space and a one-byte overflow.
+DEFAULT_LAZY=1400
 
 
 def fixture(app,version='1.4.327',transform=lambda text:text,lazy=DEFAULT_LAZY,css=0):

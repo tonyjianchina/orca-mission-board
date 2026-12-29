@@ -1,5 +1,6 @@
 import {t,english,locale,translateShell} from './locale.js'
 import {railControls} from './rail.js'
+import {modelSwitcher} from './model-switcher.js'
 import {residentControls} from './resident.js'
 import {initial,select,short,lanes,fullyReplied,unansweredChoices,directoryFor} from './filter.js'
 import {$,active,button,el} from './dom.js'
@@ -17,12 +18,14 @@ let state = views.group
 const api = window.orca
 async function request(name,input=null) {
   try {
-    const value = await api.plugin.request(name,input,{timeoutMs:30000})
+    const timeoutMs=name==='switchModel'?90000:name==='pickModel'?120000:30000
+    const value = await api.plugin.request(name,input,{timeoutMs})
     return ['reply','jump','jumpResult','wide','openTaskFile'].includes(name) && typeof value==='string' ? t(value) : value
   } catch (error) {
-    throw new Error(t(error.message))
+    throw new Error(t(String(error.message || error).replace(/^.*? with action_failed: /,'')))
   }
 }
+const modelControls = modelSwitcher(request,syncDetail)
 const displayRail = railControls(request)
 const displayResident = residentControls(request)
 api.plugin.on('resident',displayResident)
@@ -400,12 +403,14 @@ function syncDetail() {
   }
   const blocked = stale || !!lastError || board.problems.length>0 || Date.now()-board.at>90000
   if (!blocked && $('feedback').classList.contains('sync')) feedback('')
-  const locked = blocked || sending || !!detail.receipts.manual
+  const readOnly = blocked || sending || !!detail.receipts.manual
   updateReading()
   for (const b of $('children').querySelectorAll('button')) b.disabled = stale
   $('compose').hidden = !selected.canReply || ((accepted || waiting) && !$('reply').value)
+  modelControls.update(selected,detail,readOnly,board.modelBridge && !$('compose').hidden,board.at)
+  const locked = readOnly || modelControls.busy()
   $('send').disabled = locked || !$('reply').value.trim()
-  $('reply').readOnly = locked
+  $('reply').readOnly = readOnly
   syncCombined(locked,stale || answered || !!detail.receipts.manual)
   const decisions = detail.choices.map((decision,index)=>{
     const available = selected.canReply && detail.available && decision.replies.length>0
@@ -438,6 +443,16 @@ function syncDetail() {
       return
     }
     feedback(stale?t('任务已更新，请重新打开详情'):t('数据不完整，请刷新后再答复'),true,true)
+    // Do not silently carry an old answer over to another chat or question.
+    if (stale && board.modelBridge && !modelControls.busy() && row?.canReply && row.sessionLink &&
+        row.sessionLink===selected.sessionLink && row.revision===detail.revision && !drafts.has(draftKey(row))) {
+      const draft=$('reply').value
+      $('feedback').append(button('review',t(draft?'重读并保留草稿':'重新读取详情'),()=>{
+        if (!board.rows.includes(row) || selected?.id!==row.id) return
+        if (draft) drafts.set(draftKey(row),draft)
+        void openDetail(row)
+      }))
+    }
   }
 }
 
@@ -447,7 +462,7 @@ function submitPicks(index) {
 }
 
 function pick(index,i) {
-  if (sending) return
+  if (sending || modelControls.busy()) return
   const d = detail.choices[index]
   const picks = detail.picks[index]
   if (!d.multi && !detail.grouped) return submit({choice:{index,picks:[i]}})
@@ -612,6 +627,7 @@ function closeDetail(restoreFocus=true) {
   card?.removeAttribute('aria-current')
   drawerSize.cancel()
   $('drawer').hidden = true
+  modelControls.reset()
   selected = null
   detail = null
   $('reply').value = ''
@@ -645,6 +661,7 @@ async function openDetail(r,trigger,stepping=false) {
   }
   // The same card may be opened twice while its first request is still in flight.
   const selection = {...r}
+  modelControls.reset()
   selected = selection
   detail = null
   clearCard()
@@ -686,7 +703,7 @@ async function openDetail(r,trigger,stepping=false) {
 }
 
 async function submit(answer) {
-  if (!detail || sending) return
+  if (!detail || sending || modelControls.busy()) return
   const current = detail
   const row = selected
   const keys = answer.answers?.map(a=>a.index) ?? [answer.choice?.index ?? 'manual']
@@ -696,7 +713,7 @@ async function submit(answer) {
   feedback(t('正在提交…'))
   try {
     const result = await request('reply',{id:row.id,at:row.at,version:current.version,
-      revision:current.revision,...answer,confirm:true,locale})
+      revision:current.revision,...answer,confirm:true,locale,modelRevision:modelControls.revision()})
     for (const key of keys) current.receipts[key] = 'accepted'
     if (manual) drafts.delete(draftKey(row))
     if (selected && draftKey(selected)===draftKey(row)) {
@@ -708,7 +725,9 @@ async function submit(answer) {
     } else message(row.title+' · '+result)
   } catch(error) {
     if (detail===current) {
-      for (const key of keys) current.receipts[key] ??= 'failed'
+      // A model guard runs before admission. No delivery receipt was reserved.
+      if (modelControls.blocked(error.message)) modelControls.changed(row.id)
+      else for (const key of keys) current.receipts[key] ??= 'failed'
       feedback(error.message,true)
     } else message(row.title+' · '+error.message)
   } finally {
@@ -770,7 +789,9 @@ $('reply').oninput = ()=>{
 $('jump').onclick = ()=>action('jump',{id:selected.id},$('jump'))
 $('close').onclick = ()=>closeDetail()
 document.addEventListener('keydown',event=>{
-  if (event.isComposing || event.defaultPrevented || event.target.matches('input,select')) return
+  if (event.isComposing || event.defaultPrevented) return
+  if (event.key==='Escape' && modelControls.close(true)) {event.preventDefault();return}
+  if (event.target.matches('input,select')) return
   if (event.key==='Escape' && (selected || state.lane)) {
     event.preventDefault()
     if (selected) closeDetail()
@@ -842,6 +863,7 @@ setInterval(probeBridge,5000)
 api.plugin.on('rail-progress',displayRail)
 const visible = observeVisibility(request,()=>fetchBoard())
 api.plugin.on('updated',()=>visible() && fetchBoard())
+api.plugin.on('model-changed',data=>modelControls.changed(data.id))
 api.plugin.on('reply-state',data=>{
   if (!detail || selected.id!==data.id || selected.at!==data.at || detail.revision!==data.revision) return
   if (data.receipts) Object.assign(detail.receipts,data.receipts)

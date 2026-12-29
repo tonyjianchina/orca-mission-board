@@ -1,3 +1,4 @@
+import {bridgeUpgrade} from '../panel/bridge-upgrade.js'
 import {createInterface} from 'node:readline'
 import {createHash} from 'node:crypto'
 import {performance} from 'node:perf_hooks'
@@ -243,8 +244,7 @@ export function railController(execute=runRail,notify=()=>{}) {
       const granting=mode==='enable-auto' || mode==='grant'
       if(input?.confirm!==true || !['enable','enable-auto','upgrade','grant','revert','revoke','revoke-revert','recover'].includes(mode) ||
           (!revoke && (job || (mode!=='recover' && (!current.hash || input.hash!==current.hash)))) ||
-          (upgrade && (!current.active || current.disabled || !current.capabilities?.navigationBridge ||
-            current.capabilities.ownerWindow || failures.get(fingerprint(current))>Date.now())) ||
+          (upgrade && (!bridgeUpgrade(current) || failures.get(fingerprint(current))>Date.now())) ||
           ((granting || upgrade) && (!current.qualified || !Number.isSafeInteger(input.generation) || input.generation!==current.generation)) ||
           (enabling && (current.active || failures.get(fingerprint(current))>Date.now()))) throw Error('活动栏状态已变化，请刷新')
       if(mode==='recover' && (current.state!=='pending-recovery'||current.transaction==='conflict-manual-recovery'))
@@ -253,7 +253,7 @@ export function railController(execute=runRail,notify=()=>{}) {
         current.active=false
         if(job && !job.committing) job.cancel?.()
       }
-      // Update the active integration only. Never grant recovery or clear a stop flag.
+      // A bridge upgrade never grants automatic recovery or clears a stop flag.
       const promise=upgrade?work('enable',{confirm:true,generation:input.generation,upgrade:true}):work(mode,input)
       if(execute===runRail) {void promise;return current}
       return promise
