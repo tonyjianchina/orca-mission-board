@@ -4,6 +4,7 @@ import {t} from './locale.js'
 function fill(select,items,value) {
   select.replaceChildren(...items.map(([id,label])=>new Option(label,id)))
   if (items.some(([id])=>id===value)) select.value=value
+  select.title=select.options[select.selectedIndex]?.text || ''
 }
 
 export function modelSwitcher(request,sync) {
