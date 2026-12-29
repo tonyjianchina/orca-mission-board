@@ -68,8 +68,12 @@ function completion(row, prior, change, since, seenAt, archived) {
     (closedAt && prior.closedAt && closedAt!==prior.closedAt) ||
     (resultHash && prior.hash && resultHash!==prior.hash) ||
     (start && prior.start && start>prior.start))
+  // Before 1.7 the receipt key used the completion timestamp. Adopt that
+  // exact key only when a stored result matches on the first observation.
+  // Subsequent rounds always get a new key, even at the same timestamp.
+  const legacy = !prior && Number.isSafeInteger(at) && at>0 && (seenAt===at || archived?.at===at)
   const round = !prior || fresh
-    ? {id:randomUUID(),floor:prior?.start || prior?.floor || 0}
+    ? {id:legacy ? at : randomUUID(),floor:prior?.start || prior?.floor || 0}
     : {...prior}
   round.at = at
   if (closedAt) round.closedAt = closedAt

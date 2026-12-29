@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
 import {build, summary} from './model.mjs'
 import {completionState,readBridge,sameCompletion} from './read-state.mjs'
 import {checkRevision,replyHandler} from './actions.mjs'
@@ -53,6 +54,36 @@ test('初次接入沿用旧记录，原生未读可恢复，跨天仅保留未�
   assert.equal(build(feed(),now+day+2,after.inbox).counts.done,0)
   const latest = build(feed([agent('two',now+day+500)]),now+day+501)
   assert.equal(completionState(latest,after).inbox[row.id],undefined)
+})
+
+test('升级保留同一完成结果的旧回复回执，后续新一轮即使同一时间也不沿用',async()=>{
+  const source={...agent('legacy'),lastAssistantMessage:'previous result'}
+  const board=build(feed([source]),now)
+  const [row]=board.rows
+  const {id,at}=row
+  const legacyKey=createHash('sha256').update(JSON.stringify([row.host,id,['done',at]])).digest('hex')
+  for (const status of ['accepted','unknown']) {
+    const store=new Map([[legacyKey,{manual:status}]])
+    const reply=replyHandler(()=>assert.fail('must not contact the host'),store)
+    for (const old of [{seen:{[id]:at}},{inbox:{[id]:{id,at,lane:'done',host:row.host}}}]) {
+      const first=completionState(board,old)
+      const roundId=first.rounds[id].id
+      const current={...row,roundId}
+      assert.deepEqual(await reply.receipts(current),{manual:status})
+      await assert.rejects(reply(current,{at,roundId,version:null,revision:null,confirm:true,text:'draft'}),/已有提交记录/)
+      const renamed=build(feed([{...source,title:'renamed',updatedAt:at+1}]),now+1)
+      const kept=completionState(renamed,JSON.parse(JSON.stringify(first)))
+      assert.deepEqual(await reply.receipts({...renamed.rows[0],roundId:kept.rounds[id].id}),{manual:status})
+      const next=build(feed([{...source,lastAssistantMessage:'next result'}]),now+2)
+      const fresh=completionState(next,first)
+      assert.deepEqual(await reply.receipts({...next.rows[0],roundId:fresh.rounds[id].id}),{})
+      assert.equal(store.size,1)
+    }
+    for (const prior of [{seen:{[id]:at-1}},{inbox:{[id]:{id,at:at-1}}}]) {
+      const roundId=completionState(board,prior).rounds[id].id
+      assert.deepEqual(await reply.receipts({...row,roundId}),{})
+    }
+  }
 })
 
 test('仅改名、时间、主机短暂缺失不重复提醒。结果变化即使同时间也换轮且隔离回执',async()=>{
