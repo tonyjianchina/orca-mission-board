@@ -321,8 +321,8 @@ static void changed(AXObserverRef observer,AXUIElementRef node,CFStringRef flag,
         rail.origin.x>frame.origin.x+24) { self.toolbar=nil; return CGRectNull; }
     NSArray *items=attr(self.toolbar,@"AXChildren");
     if (items.count<4 || items.count>50) { self.toolbar=nil; return CGRectNull; }
-    CGRect controls[50];
-    int count=0,anchor=-1;
+    RailItem controls[50]={0};
+    size_t count=0;
     BOOL expanded=NO;
     for (id item in items) {
         NSArray *v=values(item,@[@"AXPosition",@"AXSize",@"AXRole",@"AXTitle",@"AXDescription",@"AXExpanded"]);
@@ -330,26 +330,18 @@ static void changed(AXObserverRef observer,AXUIElementRef node,CFStringRef flag,
         id role=v[2];
         CGRect box=fromValues(v);
         if ([role isEqual:@"AXGroup"] && box.size.width<=2 && box.size.height<=2) continue;
-        if (CGRectIsNull(box) || !([role isEqual:@"AXButton"] || [role isEqual:@"AXPopUpButton"])) return CGRectNull;
-        NSString *title=[v[3] isKindOfClass:NSString.class] && [v[3] length] ? v[3] : v[4];
-        if (![title isKindOfClass:NSString.class]) return CGRectNull;
+        if (CGRectIsNull(box) || ![role isKindOfClass:NSString.class]) return CGRectNull;
+        NSString *title=[v[3] isKindOfClass:NSString.class] && [v[3] length] ? v[3] :
+                        [v[4] isKindOfClass:NSString.class] ? v[4] : nil;
         if ([title hasPrefix:@"任务看板"] || [title hasPrefix:@"Mission Board"]) {
             *why=@"existing";
             return CGRectNull;
         }
-        if ([role isEqual:@"AXPopUpButton"]) {
-            if ([v[5] isEqual:@YES]) expanded=YES;
-            if (inList(title,@"Customize",@"自定义",@"自訂")) {
-                if (anchor>=0) return CGRectNull;
-                anchor=count;
-            }
-        }
-        controls[count++]=box;
+        if ([role isEqual:@"AXPopUpButton"] && [v[5] isEqual:@YES]) expanded=YES;
+        controls[count++]=(RailItem){box,role,inList(title,@"Customize",@"自定义",@"自訂")};
     }
-    if (anchor<2 || anchor>=count-1) return CGRectNull;
-    CGRect slot=nextSlot(rail,controls[anchor-2],controls[anchor-1],controls[anchor]);
+    CGRect slot=availableSlot(rail,controls,count);
     if (CGRectIsNull(slot)) return CGRectNull;
-    for (int i=0;i<count;i++) if (!isVacant(slot,controls[i])) return CGRectNull;
     id nav=attr(self.toolbar,@"AXParent");
     if (![attr(nav,@"AXSubrole") isEqual:@"AXLandmarkNavigation"]) return CGRectNull;
     for (id other in attr(nav,@"AXChildren")) {
