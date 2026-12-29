@@ -387,12 +387,21 @@ body:has(:is(#sidebarGrip,#drawerGrip).dragging) {user-select:none;cursor:col-re
 .branch .has-selection[aria-expanded=false] {background:var(--selection);color:var(--blue)}
 .children {margin:1px 0 2px 13px;padding-left:10px;border-left:1px solid var(--line)}
 .branch .entry {font-weight:450;color:color-mix(in srgb,var(--fg) 72%,var(--sub));margin-block:1px}
+.branch .folder-toggle {font-size:12.5px;font-weight:570;color:var(--copy);padding-block:4px}
+.folder-toggle .project {color:var(--sub);transform:scale(.88)}
+.folder-toggle.has-selection[aria-expanded=false] {--folder-bg:var(--selection)}
+.folder-bots {margin-left:13px;padding-left:5px;border-left:1px solid var(--hair)}
+.folder-bots .entry {padding-block:4px}
+.branch .icon.pin {
+  width:12px;height:12px;background:var(--blue);transform:rotate(36deg);
+  clip-path:polygon(20% 0,80% 0,80% 15%,73% 15%,78% 46%,94% 59%,94% 67%,56% 67%,50% 100%,44% 67%,6% 67%,6% 59%,22% 46%,27% 15%,20% 15%)
+}
 .entry.idle {color:var(--sub)}
 .branch .quiet-toggle {font-size:12px;color:var(--sub);gap:6px}
 .quiet-toggle small {font-size:11.5px}
 .entry .icon {color:var(--sub);transform:scale(.92)}
 .entry .bot {color:color-mix(in srgb,var(--blue) 40%,var(--sub))}
-.entry:hover {--folder-bg:var(--hover)}
+.entry:hover,.folder-toggle:hover {--folder-bg:var(--hover)}
 .entry[aria-current=true] .icon {color:var(--blue)}
 .no-match {display:block;font-size:12.5px;color:var(--sub);text-align:center;padding:20px 6px}
 
@@ -400,6 +409,7 @@ body:has(:is(#sidebarGrip,#drawerGrip).dragging) {user-select:none;cursor:col-re
   .aside-top kbd {display:none}
   .aside-top {padding-inline:8px}
   #directory {padding-inline:7px}
+  #directory :is(.folder-toggle,.folder-bots .entry,.entry:has(.pin)) {gap:5px;padding-inline:5px}
 }
 @container sidebar (max-width:214px) {
   .aside-top,#directory {padding-inline:5px}
@@ -409,10 +419,12 @@ body:has(:is(#sidebarGrip,#drawerGrip).dragging) {user-select:none;cursor:col-re
   #allTasks .icon {display:none}
   #sidebar #foldAll {padding-inline:3px;font-size:11.5px}
   .children {margin-left:9px;padding-left:5px}
+  .folder-bots {margin-left:10px;padding-left:3px}
   .parent .label {white-space:nowrap}
 }
 @container sidebar (max-width:185px) {
   .parent .icon {display:none}
+  .folder-toggle .project,.folder-bots .bot,.entry:has(.pin) .bot {display:none}
 }
 
 @container board (max-width:880px) {

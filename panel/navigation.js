@@ -1,15 +1,28 @@
 import {t} from './locale.js'
 import {$,active,button,el} from './dom.js'
-import {lanes,searchDirectory} from './filter.js'
+import {directoryGroups,lanes,searchDirectory} from './filter.js'
 
 const small = matchMedia('(max-width:555px)')
 const hostIcon = id => id==='local' ? 'mac' : 'air'
 const quietOnly = owner => owner.quiet>0 && !owner.total
 
+function ownerTitle(owner) {
+  return [owner.hostName,owner.type,owner.folder?.label || owner.folder?.name,owner.label || owner.name,
+    owner.pinned && t('已置顶')].filter(Boolean).join(' · ')
+}
+
 function icon(name) {
   const node = el('i','icon '+name)
   node.setAttribute('aria-hidden','true')
   return node
+}
+
+function pinIcon() {
+  const pin = el('i','icon pin')
+  pin.title = t('已置顶')
+  pin.setAttribute('role','img')
+  pin.setAttribute('aria-label',pin.title)
+  return pin
 }
 
 function badges(node,counts) {
@@ -94,13 +107,14 @@ export function navigation({changeScope,showGroups}) {
     const entry = button('entry','',()=>chooseOwner(owner))
     entry.dataset.owner = owner.id
     entry.setAttribute('aria-current',String(owner.id===state.owner))
-    entry.title = [owner.hostName,owner.type,owner.name].join(' · ')
+    entry.title = ownerTitle(owner)
     if (quietOnly(owner)) {
       entry.classList.add('idle')
       entry.title += t(' · 静默工作区')
     }
     entry.setAttribute('aria-label',entry.title)
-    entry.append(icon(owner.source),el('span','label',owner.name))
+    entry.append(icon(owner.source),el('span','label',owner.label || owner.name))
+    if (owner.pinned) entry.append(pinIcon())
     badges(entry,owner)
     return entry
   }
@@ -119,35 +133,53 @@ export function navigation({changeScope,showGroups}) {
     children.append(toggle,list)
   }
 
-  function branchNode(branch,index) {
-    const section = el('section','branch')
-    const parent = button('parent','',()=>{
-      setOpen(parent,parent.getAttribute('aria-expanded')!=='true')
+  function toggleNode(group,owners,list,isFolder=false) {
+    const key = isFolder ? group.id : group.key
+    const name = group.label || group.name
+    const pinned = isFolder && group.pinned
+    const parent = button(isFolder ? 'folder-toggle' : 'parent','',()=>{
+      setOpen(parent,list.hidden)
       updateFoldAction()
     })
-    const children = el('div','children')
-    children.id = 'branch-'+index
-    children.hidden = folds().has(branch.key)
-    parent.dataset.key = branch.key
-    parent.setAttribute('aria-controls',children.id)
-    parent.setAttribute('aria-expanded',String(!children.hidden))
-    parent.classList.toggle('has-selection',branch.children.some(owner=>owner.id===state.owner))
+    list.hidden = folds().has(key)
+    parent.dataset.key = key
+    parent.setAttribute('aria-controls',list.id)
+    parent.setAttribute('aria-expanded',String(!list.hidden))
+    parent.classList.toggle('has-selection',owners.some(owner=>owner.id===state.owner))
     parent.append(el('i','chev'))
-    if (state.host==='all') parent.append(icon(hostIcon(branch.id)))
-    parent.title = branch.name
-    parent.append(el('span','label',branch.name))
-    if (state.host==='all') {
+    if (isFolder) parent.append(icon('project'))
+    else if (state.host==='all') parent.append(icon(hostIcon(group.id)))
+    parent.title = pinned ? name+' · '+t('已置顶') : name
+    parent.append(el('span','label',name))
+    if (pinned) parent.append(pinIcon())
+    if (isFolder || state.host==='all') {
       const counts = {needs:0,running:0,unread:0}
-      for (const owner of branch.children) {
+      for (const owner of owners) {
         counts.needs += owner.needs
         counts.running += owner.running
         counts.unread += owner.unread || 0
       }
       badges(parent,counts)
-    } else parent.append(el('small','',branch.children.length))
+    } else parent.append(el('small','',owners.length))
+    return parent
+  }
+
+  function branchNode(branch,index) {
+    const section = el('section','branch')
+    const children = el('div','children')
+    children.id = 'branch-'+index
+    const parent = toggleNode(branch,branch.children,children)
     const idle = []
-    for (const owner of branch.children) {
-      if (quietOnly(owner) && !search.value.trim()) idle.push(owner)
+    for (const owners of directoryGroups(branch.children)) {
+      const [owner] = owners
+      const {folder} = owner
+      if (folder) {
+        const list = el('div','folder-bots')
+        list.id = children.id+'-folder-'+children.childElementCount
+        const toggle = toggleNode(folder,owners,list,true)
+        list.append(...owners.map(ownerNode))
+        children.append(toggle,list)
+      } else if (quietOnly(owner) && !search.value.trim()) idle.push(owner)
       else children.append(ownerNode(owner))
     }
     if (idle.length) quietProjects(branch,idle,children)
@@ -158,8 +190,10 @@ export function navigation({changeScope,showGroups}) {
 
   function updatePlaceholder() {
     if (!state) return
-    const full = state.host==='all' ? t('查找主机、Bot 或项目') : t('查找 Bot 或项目')
-    search.placeholder = search.clientWidth < 180 ? t('查找分组') : full
+    const full = state.host==='all' ? t('查找主机、文件夹、Bot 或项目') : t('查找文件夹、Bot 或项目')
+    search.setAttribute('aria-label',full)
+    search.title = full
+    search.placeholder = search.clientWidth < 240 ? t('查找分组') : full
   }
   new ResizeObserver(updatePlaceholder).observe(search)
 
@@ -190,6 +224,7 @@ export function navigation({changeScope,showGroups}) {
     const branch = scope.branches.find(b=>b.children.includes(owner))
     if (branch) {
       folded.delete(branch.key)
+      if (owner.folder) folded.delete(owner.folder.id)
       if (quietOnly(owner)) openQuiet.add(branch.key)
     }
     clearSearch()
@@ -227,9 +262,10 @@ export function navigation({changeScope,showGroups}) {
     $('reveal').replaceChildren()
     if (owner) {
       const prefix = owner.host==='local' ? t('本机') : owner.hostName
-      const label = state.host==='all' ? prefix+' / '+owner.name : owner.name
+      const name = owner.label || owner.name
+      const label = state.host==='all' ? prefix+' / '+name : name
       $('reveal').append(icon(owner.source),el('span','label',label))
-      $('reveal').title = t('定位到 ')+[owner.hostName,owner.type,owner.name].join(' · ')
+      $('reveal').title = t('定位到 ')+ownerTitle(owner)
     }
     renderHosts()
     renderTree()
@@ -243,7 +279,7 @@ export function navigation({changeScope,showGroups}) {
   $('allTasks').onclick = $('clearOwner').onclick = ()=>chooseHost(state.host)
   $('foldAll').onclick = ()=>{
     const expand = !directory.querySelector('.parent[aria-expanded=true]')
-    for (const parent of directory.querySelectorAll('.parent')) setOpen(parent,expand)
+    for (const parent of directory.querySelectorAll('.parent,.folder-toggle')) setOpen(parent,expand)
     updateFoldAction()
   }
   $('reveal').onclick = ()=>{

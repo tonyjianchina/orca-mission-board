@@ -158,6 +158,31 @@ test('数据源异常显示过期，首次缺失有明确标识，恢复后撤�
   assert.equal(badge(build(result,now)).tone,'warning')
 })
 
+test('轻量刷新仍拉取 Agent，事件和手动刷新穿透事项缓存，工作区事件还更新目录',async t=>{
+  t.mock.timers.enable({apis:['Date'],now})
+  const calls = []
+  const run = async (host,args)=>{
+    calls.push(args.slice(0,2).join(' '))
+    return {hosts:[{kind:'local',id:'local'}],bots:[{id:'a',name:'测试'}],agents:[],
+      items:args.includes('done') ? [] : [item],workers:[],worktrees:[]}
+  }
+  const collect = collector({host:{call:async()=>({workspaces:[]})}},run)
+  await collect()
+  calls.length = 0
+  t.mock.timers.tick(4000)
+  const tick = await collect({quick:true})
+  assert.deepEqual(calls,['agent list'])
+  assert.equal(summary(build(tick,now),{}).rows[0].botId,'a')
+  t.mock.timers.tick(8000)
+  await collect({quick:true})
+  assert.equal(calls.filter(c=>c==='bot item').length,2)
+  assert.ok(!calls.includes('bot list'))
+  calls.length = 0
+  await collect({reloadDirectory:true})
+  assert.ok(calls.includes('bot list') && calls.includes('worktree list'))
+  assert.equal(calls.filter(c=>c==='bot item').length,2)
+})
+
 test('等待和计划按主机取最近有效排期，排期缺失与读取失败分开显示',async()=>{
   const links = ['old','paused','inactive','repeat','once'].map(ref=>({
     kind:'automation',ref,active:ref!=='inactive'

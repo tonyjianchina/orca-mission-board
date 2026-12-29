@@ -1,0 +1,208 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {setImmediate} from 'node:timers/promises'
+import {createRefreshScheduler} from './refresh-scheduler.mjs'
+
+function setup(t,run = async () => true) {
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:0})
+  const calls = []
+  const scheduler = createRefreshScheduler(reason => {
+    calls.push([Date.now(),reason])
+    return run(reason)
+  })
+  t.after(scheduler.dispose)
+  async function tick(ms) {
+    t.mock.timers.tick(ms)
+    await setImmediate()
+  }
+  return {...scheduler,calls,tick}
+}
+
+test('启动和手动刷新使用 manual，前后台分别在完成后 4 秒和 60 秒轮询',async t=>{
+  const {calls,refresh,visibility,tick} = setup(t)
+  await refresh()
+  await tick(59_999)
+  assert.deepEqual(calls,[[0,'manual']])
+  await tick(1)
+  assert.deepEqual(calls.at(-1),[60_000,'timer'])
+  visibility('wide',true)
+  await refresh()
+  await tick(3_999)
+  assert.deepEqual(calls.slice(2),[[60_000,'manual']])
+  await tick(1)
+  assert.deepEqual(calls.at(-1),[64_000,'timer'])
+  visibility('wide',false)
+  await tick(59_999)
+  assert.equal(calls.length,4)
+  await tick(1)
+  assert.deepEqual(calls.at(-1),[124_000,'timer'])
+})
+
+test('仅首次可见触发 visible，两个面板单独续租和隐藏，最后一份租约到期降频',async t=>{
+  const {calls,refresh,visibility,tick} = setup(t)
+  await refresh()
+  await tick(10_000)
+  visibility('wide',true)
+  await tick(0)
+  visibility('rail',true)
+  await tick(2_000)
+  visibility('wide',false)
+  await tick(2_000)
+  visibility('rail',true)
+  await tick(4_000)
+  await tick(4_000)
+  await tick(4_000)
+  assert.deepEqual(calls,[[0,'manual'],[10_000,'visible'],[14_000,'timer'],
+    [18_000,'timer'],[22_000,'timer'],[26_000,'timer']])
+  await tick(4_000)
+  await tick(55_999)
+  assert.equal(calls.length,6)
+  await tick(1)
+  assert.deepEqual(calls.at(-1),[86_000,'timer'])
+  visibility('rail',true)
+  await tick(1_000)
+  assert.deepEqual(calls.at(-1),[87_000,'visible'])
+})
+
+test('待处理的后台事件随面板恢复合并为一次 visible，续租不会推迟轮询',async t=>{
+  const {calls,refresh,visibility,signal,tick} = setup(t)
+  await refresh()
+  signal()
+  await tick(2_000)
+  visibility('wide',true)
+  await tick(0)
+  for (let i=0;i<4;i++) {
+    await tick(1_000)
+    visibility('wide',true)
+  }
+  assert.deepEqual(calls,[[0,'manual'],[2_000,'visible'],[6_000,'timer']])
+})
+
+test('持续事件以首条为准合并，前台限频，后台进一步降频',async t=>{
+  const {calls,refresh,visibility,signal,tick} = setup(t)
+  visibility('wide',true)
+  await refresh()
+  await tick(2_000)
+  signal()
+  await tick(249)
+  signal()
+  assert.equal(calls.length,1)
+  await tick(1)
+  for (let i=0;i<10;i++) {
+    signal()
+    await tick(100)
+  }
+  assert.deepEqual(calls,[[0,'manual'],[2_250,'event'],[3_250,'event']])
+  signal()
+  visibility('wide',false)
+  await tick(14_999)
+  assert.equal(calls.length,3)
+  await tick(1)
+  assert.deepEqual(calls.at(-1),[18_250,'event'])
+  await tick(60_000)
+  assert.deepEqual(calls.at(-1),[78_250,'timer'])
+})
+
+test('在途事件只补一次，手动刷新复用在途结果，慢采集期间无重入',async t=>{
+  const pending = Promise.withResolvers()
+  const {calls,refresh,signal,visibility,tick} = setup(t,()=>pending.promise)
+  visibility('rail',true)
+  const first = refresh()
+  for (let i=0;i<100;i++) signal()
+  await tick(5_000)
+  assert.equal(refresh(),first)
+  assert.equal(calls.length,1)
+  pending.resolve(true)
+  assert.equal(await first,true)
+  await tick(9_000)
+  visibility('rail',true)
+  await tick(999)
+  assert.equal(calls.length,1)
+  await tick(1)
+  await tick(4_000)
+  assert.deepEqual(calls,[[0,'manual'],[15_000,'event'],[19_000,'timer']])
+})
+
+test('答题后共享下一次 manual，吸收待处理事件并返回新一轮的结果',async t=>{
+  const first = Promise.withResolvers()
+  const next = Promise.withResolvers()
+  const {calls,refresh,afterCurrent,signal,tick} = setup(t,()=>calls.length===1 ? first.promise : next.promise)
+  const started = refresh()
+  signal()
+  const submitted = afterCurrent()
+  assert.equal(afterCurrent(),submitted)
+  assert.equal(refresh(),started)
+  await tick(60_000)
+  assert.equal(calls.length,1)
+  first.resolve(false)
+  assert.equal(await started,false)
+  assert.equal(refresh(),submitted)
+  next.resolve(true)
+  assert.equal(await submitted,true)
+  await tick(59_999)
+  assert.deepEqual(calls,[[0,'manual'],[60_000,'manual']])
+  assert.equal(await afterCurrent(),true)
+  assert.deepEqual(calls.at(-1),[119_999,'manual'])
+})
+
+test('部分失败与异常连续退避，事件遵守退避，成功后恢复正常间隔',async t=>{
+  const {calls,refresh,visibility,signal,tick} = setup(t,async ()=>{
+    if (calls.length===2) throw Error('failed')
+    return calls.length>2
+  })
+  visibility('wide',true)
+  assert.equal(await refresh(),false)
+  signal()
+  await tick(7_999)
+  assert.equal(calls.length,1)
+  await tick(1)
+  await tick(6_000)
+  visibility('wide',true)
+  await tick(9_999)
+  assert.equal(calls.length,2)
+  await tick(1)
+  await tick(4_000)
+  assert.deepEqual(calls,[[0,'manual'],[8_000,'event'],[24_000,'timer'],[28_000,'timer']])
+})
+
+test('后台失败在快照过期前再试一次，连续失败有上限且不会忙等',async t=>{
+  const {calls,refresh,tick} = setup(t,async ()=>calls.length===1)
+  await refresh()
+  await tick(60_000)
+  await tick(15_000)
+  await tick(74_999)
+  assert.deepEqual(calls,[[0,'manual'],[60_000,'timer'],[75_000,'timer']])
+  await tick(1)
+  assert.deepEqual(calls.at(-1),[150_000,'timer'])
+})
+
+test('长采集为下一轮预留耗时，避免固定等待再叠加采集时间',async t=>{
+  const pending = Promise.withResolvers()
+  const {refresh,calls,tick} = setup(t,()=>pending.promise)
+  const started = refresh()
+  await tick(40_000)
+  pending.resolve(true)
+  await started
+  await tick(49_999)
+  assert.equal(calls.length,1)
+  await tick(1)
+  assert.deepEqual(calls.at(-1),[90_000,'timer'])
+})
+
+test('销毁取消定时器与排队请求，迟到的完成回调和新信号不能重新启动',async t=>{
+  const pending = Promise.withResolvers()
+  const {calls,refresh,afterCurrent,signal,visibility,dispose,tick} = setup(t,()=>pending.promise)
+  const started = refresh()
+  const submitted = afterCurrent()
+  signal()
+  dispose()
+  assert.equal(await submitted,false)
+  pending.resolve(true)
+  assert.equal(await started,true)
+  visibility('rail',true)
+  signal()
+  assert.equal(await refresh(),false)
+  assert.equal(await afterCurrent(),false)
+  await tick(120_000)
+  assert.deepEqual(calls,[[0,'manual']])
+})

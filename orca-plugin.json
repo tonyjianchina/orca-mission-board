@@ -11,6 +11,10 @@
   "main": "worker.mjs",
   "pluginApi": 1,
   "contributes": {
+    "events": [
+      {"on": "agent.status.changed"},
+      {"on": "workspace.changed"}
+    ],
     "panels": [
       {
         "id": "board",
@@ -66,6 +70,9 @@
     ]
   },
   "capabilities": [
+    {
+      "kind": "agent:read"
+    },
     {
       "kind": "workspace:read"
     },

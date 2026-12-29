@@ -133,7 +133,8 @@ test('cached renderer cannot mask revocation, pending swaps, ledger changes, sto
 })
 test('ASCII IPC and minimum permissions',()=>{
   const m=JSON.parse(readFileSync(new URL('../orca-plugin.json',import.meta.url)))
-  assert.deepEqual(m.capabilities.map(c=>c.kind),['workspace:read','workspace:write','storage:own'])
+  assert.deepEqual(m.capabilities.map(c=>c.kind),['agent:read','workspace:read','workspace:write','storage:own'])
+  assert.deepEqual(m.contributes.events.map(e=>e.on),['agent.status.changed','workspace.changed'])
   const signal=bridgeStatus({needs:99999999999,unread:1},{active:true,bridgeGen:gen},98765)
   assert.match(signal.text,/^[\x20-\x7e]{1,64}$/)
   assert(signal.tooltip.length<=256 && !signal.visible)
