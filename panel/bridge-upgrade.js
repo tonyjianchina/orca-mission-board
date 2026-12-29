@@ -7,5 +7,7 @@ export function bridgeUpgrade(status) {
       !caps?.navigationBridge) return null
   const navigation=!caps.ownerWindow
   const picker=!!status.version && status.version!=='1.4.324' && caps.nativePicker===undefined
-  return navigation || picker ? {navigation,picker} : null
+  const reads=!!status.version && status.version!=='1.4.324' &&
+    !caps.readSync && !caps.readSyncReason
+  return navigation || picker || reads ? {navigation,picker,reads} : null
 }

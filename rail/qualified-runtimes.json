@@ -1,7 +1,7 @@
 [
   {
     "electronVersion": "45.8.2",
-    "generatorVersion": "1.7.0",
+    "generatorVersion": "1.7.1",
     "orcaVersion": "1.4.326",
     "appAsarHash": "1a9d4658e2ba8db40317c96b1f37415639e3266be4496da7cfe397de327af52d",
     "userBaseHash": "6c4916d684d0318127edd20fc6e5efba75dc2a299445b3090bbdea24f25f982b",
@@ -9,8 +9,9 @@
     "reactEntryResult": "pass",
     "navigationResult": "pass",
     "coldStartResult": "pass",
-    "candidateDigest": "1233daa39e04432630065ba2e4dd74a290f23e2764e2951ec334c029c24e06d0",
-    "bridgeGen": "af869a11634b",
+    "readSyncResult": "pass",
+    "candidateDigest": "6c0d834f0baf5044867a2be3988c5ecbc6c87ba4a6989ff4dfe078de3668da05",
+    "bridgeGen": "db9583ba060c",
     "testedAt": "2026-12-29",
     "evidence": "evidence/1.4.326.txt",
     "additionalBuilds": [
@@ -22,8 +23,9 @@
         "reactEntryResult": "pass",
         "navigationResult": "pass",
         "coldStartResult": "pass",
-        "candidateDigest": "baa8b68fa5101ad790f1f463e574d3100c589e68b3e472f1e04195b968aba275",
-        "bridgeGen": "e15dd2ddff15",
+        "readSyncResult": "pass",
+        "candidateDigest": "364714cb3cbdb591a37055c130a44ef9d8fee88b4330650f279f44bb4637b901",
+        "bridgeGen": "c9f4955fd6e1",
         "testedAt": "2026-12-29",
         "evidence": "evidence/1.4.324.txt"
       },
@@ -35,8 +37,9 @@
         "reactEntryResult": "pass",
         "navigationResult": "pass",
         "coldStartResult": "pass",
-        "candidateDigest": "ffb1d1e8f9f3ee1dd1aaddded26e75ba33da58b63996d0f028e67338cd785444",
-        "bridgeGen": "c904b4bfb3fe",
+        "readSyncResult": "pass",
+        "candidateDigest": "2eb74f5c750164d39d63eb32429d5d5e244ea3bb4ce6b122f5d40ca6e938653a",
+        "bridgeGen": "359506dfd524",
         "testedAt": "2026-12-29",
         "evidence": "evidence/1.4.324.txt"
       }

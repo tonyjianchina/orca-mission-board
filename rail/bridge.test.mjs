@@ -168,12 +168,12 @@ test('all terminal responses include a bilingual message and unknown errors fail
     assert(locale.includes('"'+message+'":'),message)
   }
 })
-test('324 read adapter preserves manual read checks and exact turn evidence',async()=>{
+test('Native read adapter preserves manual read checks and exact turn evidence',async()=>{
   const {runInNewContext}=await import('node:vm')
-  const sync=runInNewContext(readFileSync(new URL('./native.js',import.meta.url),'utf8')+'\nsyncBoardReads',{generation:gen})
-  const key='structured-agent-session-x',acks=[]
+  const sync=runInNewContext(readFileSync(new URL('./native.js',import.meta.url),'utf8')+'\nsyncBoardReads',{generation:gen,__mbTabHost:()=> 'local'})
+  const key='structured-agent-session-x:pane',acks=[]
   const agent={state:'done',stateStartedAt:10,updatedAt:11}
-  const state={agentStatusByPaneKey:new Map([[key,agent]]),unreadAgentCompletionPanes:{[key]:'agent-completion'},
+  const state={unifiedTabsByWorktree:{one:[{contentType:'agent-session',entityId:'x'}]},agentStatusByPaneKey:new Map([[key,agent]]),unreadAgentCompletionPanes:{[key]:'agent-completion'},
     manuallyUnreadTurnsByPaneKey:{},acknowledgedAgentsByPaneKey:{},acknowledgeAgents:keys=>acks.push(...keys)}
   for(const stale of [false,true]) await sync({getState:()=>state},{invokeCommand:async({args})=>{
     assert.equal(args.generation,gen)

@@ -72,14 +72,14 @@ test('same-build bridge updates need an explicit fresh click and keep recovery u
   const rail=railController(async (mode,hash,options)=>{
     if (mode==='audit') return status
     calls.push({mode,hash,options})
-    return {...status,capabilities:{...status.capabilities,ownerWindow:true,nativePicker:true}}
+    return {...status,capabilities:{...status.capabilities,ownerWindow:true,nativePicker:true,readSync:true}}
   })
   for (const patch of [{generation:1},{hash:'stale'},{confirm:false}])
     await assert.rejects(rail.change({...input,...patch}))
   await rail.change({...input,clearDisabled:true})
   await assert.rejects(rail.change(input))
   for (const patch of [{active:false},{disabled:true},{qualified:false},{capabilities:{}},
-    {capabilities:{navigationBridge:true,ownerWindow:true,nativePicker:false}}]) {
+    {capabilities:{navigationBridge:true,ownerWindow:true,nativePicker:false,readSync:false,readSyncReason:'contract_mismatch'}}]) {
     const other=railController(async()=>({...status,...patch}))
     await assert.rejects(other.change(input))
   }

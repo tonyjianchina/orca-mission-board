@@ -22,6 +22,7 @@ def exercise():
     result=dict(electronVersion=version,generatorVersion=GENERATOR,orcaVersion=source.version,
                 appAsarHash=source.asar,userBaseHash=sha(source.base),**{k:'NOT_TESTED' for k in RESULTS})
 
+    result['readSyncResult']='NOT_TESTED'
     def trial(root,b,graph,bindings):
         require(root.resolve().is_relative_to(Path(tempfile.gettempdir()).resolve()) and
                 b.app==root/'Orca.app' and b.app!=source.app,'isolated copy required')
@@ -91,8 +92,10 @@ def exercise():
             shutil.copyfile(b.target,root/'received'/b.target.name)
         try:
             run('test_entry.cjs')
+            require(bindings['readSync'],'native read fallback during release qualification')
+            run('test_native.cjs')
+            result['readSyncResult']='pass'
             if b.version=='1.4.324':
-                run('test_native.cjs')
                 run('test_badge.cjs')
             result['reactEntryResult']='pass'
         except Exception as e:
@@ -111,7 +114,7 @@ def exercise():
 
     preflight(source,lambda s:print(s,flush=True),trial)
     print(json.dumps(result,indent=2))
-    return all(result[k]=='pass' for k in RESULTS)
+    return all(result[k]=='pass' for k in (*RESULTS,'readSyncResult'))
 
 
 if __name__=='__main__':

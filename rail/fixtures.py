@@ -55,7 +55,8 @@ last=nav.more?render.jsx(tools,{tabStop:slot===`more`,customizeRows:tiles}):rend
 return prev!==icons||mem!==last?render.jsxs(`div`,{className:`flex flex-col items-center gap-3.5`,children:[home,activity,icons,last]}):null
 }function after(){}
 export{component as mount}'''
-BINDINGS=dict(store='planet',workspace='travel',host='ownerKey',tab='selectChat',frames='revisions',
+BINDINGS=dict(readProvider=dict(file='./I18nProvider-N327.js',storeExport='surface'),
+              store='planet',workspace='travel',host='ownerKey',tab='selectChat',frames='revisions',
               open='./open-existing-structured-session-N327.js',reveal='restore',inventory='inventory')
 
 

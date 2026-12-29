@@ -132,7 +132,8 @@ def action(control,mode,expected=None,options=None,check=preflight,notify=progre
         caps=(control.active(b) or {}).get('capabilities') or {}
         missing_owner=not caps.get('ownerWindow')
         missing_picker=b.version!='1.4.324' and 'nativePicker' not in caps
-        require(caps.get('navigationBridge') and (missing_owner or missing_picker) and
+        missing_reads=b.version!='1.4.324' and not (caps.get('readSync') or caps.get('readSyncReason'))
+        require(caps.get('navigationBridge') and (missing_owner or missing_picker or missing_reads) and
                 type(o.get('generation')) is int and generation==o['generation'] and
                 not o.get('clearDisabled') and not combined,'bridge upgrade unavailable')
     if mode=='enable' and o.get('clearDisabled') is True:
@@ -173,6 +174,8 @@ def action(control,mode,expected=None,options=None,check=preflight,notify=progre
             features=meta.get('capabilities') or {}
             require(features.get('navigationBridge') and features.get('ownerWindow') and
                     (not (missing_picker or caps.get('nativePicker')) or features.get('nativePicker')) and
+                    (not caps.get('readSync') or features.get('readSync')) and
+                    (not missing_reads or features.get('readSync') or features.get('readSyncReason')) and
                     control.active(b) and generation==control.consent()['generation'],
                     'bridge upgrade unavailable')
         i=control.checked_instance() if combined else control.probe()

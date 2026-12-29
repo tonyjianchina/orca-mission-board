@@ -13,6 +13,12 @@ const labels={
   'pending-recovery':['事务待恢复','Pending recovery'],
   'conflict-manual-recovery':['存在冲突，保留现场，需人工恢复','Conflict. Preserve files for manual recovery.']
 }
+const readReasons={
+  unqualified_runtime:['当前运行环境尚未验证','Runtime pending verification'],
+  contract_mismatch:['原生已读接口有变化','Native read interface changed'],
+  replay_failed:['双向同步验证失败','Read sync replay failed'],
+  budget_exceeded:['入口脚本空间不足','Insufficient space in the entry script']
+}
 export function railControls(request) {
   const box=$('railOffer'), toggle=$('railToggle'), note=$('railNote')
   let shown=false,status={},sending=false
@@ -51,6 +57,8 @@ export function railControls(request) {
       ['factory','grouped-base','recorded-installed','recorded-legacy','current-candidate'].includes(s.state)
     const unsupported=s.version==='1.4.324' || s.capabilities?.nativePicker===false
     const upgrade=bridgeUpgrade(s)
+    const reads=s.capabilities?.readSync
+    const reason=readReasons[s.capabilities?.readSyncReason]
     const auto=s.scope==='auto-heal-mac'
     const recovering=auto && !s.pausedReason && !s.disabled
     const grant=s.active && !recovering && s.qualified && s.hash && !pending && !s.disabled
@@ -58,6 +66,9 @@ export function railControls(request) {
     const description=labels[state]?tr(...labels[state]):state
     note.textContent=[s.version,s.electron && 'Electron '+s.electron,description,
       s.active?tr('已启用，按窗口连接','Enabled per window'):tr('基础模式','Basic mode'),
+      s.active && reads && tr('已安装本机会话已读同步','Local read sync installed'),
+      s.active && reason && [tr('仅看板已读','Board-local reads'),tr(...reason)].join(' · '),
+      upgrade?.reads && tr('更新时将验证本机会话已读同步','The update will check local read sync'),
       enable && !unsupported && tr('兼容版本启用后可在回复时切换模型。','Compatible builds also support model switching when replying.'),
       s.qualified===false && tr('运行时未准入','Runtime not qualified'),
       s.disabled && tr('恢复已暂停，显式启用会清除暂停标记','Recovery disabled. Enabling clears both stop flags.'),
@@ -75,7 +86,9 @@ export function railControls(request) {
       : tr('启用精准跳转并在升级后自动恢复','Enable exact navigation and recover after upgrades')
     control('railConfirm',s.active?tr('撤销并还原','Revoke and restore'):primary,
       s.active?'revoke-revert':recovering?'enable':'enable-auto',s.active?restore:enable)
-    const updateLabel=upgrade?.navigation && upgrade.picker
+    const updateLabel=upgrade?.reads && !upgrade.navigation && !upgrade.picker
+      ? tr('更新并检测已读同步','Update and check read sync')
+      : upgrade?.navigation && upgrade.picker
       ? tr('更新跨窗口跳转和模型切换','Update cross-window navigation and model switching')
       : upgrade?.navigation ? tr('更新跨窗口跳转','Update cross-window navigation')
       : tr('更新以启用模型切换','Update to enable model switching')

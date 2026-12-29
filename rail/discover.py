@@ -25,8 +25,11 @@ MIXED_END = '.split("|").map(p=>"./"+p+(p.endsWith(".css")?"":".js"))'
 LEGACY_WORDS = (('!', 'workspace'), ('@', 'runtime'), ('~', 'use-'), ('%', 'worktree'), ('^', 'terminal'))
 # Preserve the exact table syntax emitted by earlier picker builds when
 # reading an installation. New tables also compress common chat entry names.
-WORDS = LEGACY_WORDS + (('#', 'native-chat-'), ('&', 'agent-'))
+PICKER_WORDS = LEGACY_WORDS + (('#', 'native-chat-'), ('&', 'agent-'))
+WORDS = PICKER_WORDS + ((':','host'), (';','session'), ('+','bot'), ('=','structured'),
+                        (',','status'), ('?','browser'), ('/','file'), ('>','project'))
 LEGACY_EXPAND = ''.join('.replaceAll("'+token+'","'+word+'")' for token,word in LEGACY_WORDS)
+PICKER_EXPAND = ''.join('.replaceAll("'+token+'","'+word+'")' for token,word in PICKER_WORDS)
 EXPAND = ''.join('.replaceAll("'+token+'","'+word+'")' for token,word in WORDS)
 NAME = re.compile(r'[A-Za-z0-9_.$-]+')
 BADGE_MARK = '/*mission-board:badges*/'
@@ -163,7 +166,7 @@ def dependency_table(line):
         suffix = MIXED_END if value.endswith(MIXED_END) else PACKED_END
         encoded = value[:-len(suffix)]
         expansion,words = next(((tail,words) for tail,words in
-                                ((EXPAND,WORDS),(LEGACY_EXPAND,LEGACY_WORDS))
+                                ((EXPAND,WORDS),(PICKER_EXPAND,PICKER_WORDS),(LEGACY_EXPAND,LEGACY_WORDS))
                                 if encoded.endswith(tail)), ('',()))
         names = json.loads(encoded.removesuffix(expansion))
         require(isinstance(names,str), '压缩依赖表类型异常')

@@ -194,14 +194,8 @@ export default function activate(orca) {
     if (!input?.turns) return schedule.afterCurrent().then(()=>'已刷新任务看板')
     return serialize(async ()=>{
       const status=await rail.status()
-      if(!status.active || !status.capabilities?.readSync || input.generation!==status.bridgeGen) return []
-      if (!board || !state || Date.now()-board.at>90000) return []
-      const {changes,acknowledge} = native.accept(board.rows,input.turns,Date.now(),state.rounds)
-      const updates = changes.filter(({row,read,start})=>{
-        const round = state.rounds[row.id]
-        return start!==round.start || (!round.confirmed && (state.seen[row.id]===row.at)!==read)
-      })
-      if (updates.length) await publish(board,updates)
+      const {changes,acknowledge} = native.sync(board,state,input,status)
+      if (changes.length) await publish(board,changes)
       return acknowledge
     }).then(acknowledge=>{
       if (!input.panelRouting) return acknowledge

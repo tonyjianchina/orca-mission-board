@@ -164,7 +164,7 @@ class CombinedGrant(Fixture):
         def upgrade(**changes):
             return action(self.ctrl,'enable',old['hash'],{**options,**changes},
                           check=lambda b,_:(self.data,dict(bridgeGen=self.gen,
-                              capabilities=dict(navigationBridge=True,ownerWindow=True,nativePicker=True))))
+                              capabilities=dict(navigationBridge=True,ownerWindow=True,nativePicker=True,readSync=True))))
         for patch in (dict(generation=-1),dict(clearDisabled=True),dict(confirm=False)):
             with self.assertRaises(Incompatible):
                 upgrade(**patch)
@@ -173,6 +173,23 @@ class CombinedGrant(Fixture):
         self.assertEqual(before,self.ctrl.consent())
         with self.assertRaisesRegex(Incompatible,'upgrade unavailable'):
             upgrade()
+
+    def test_upgrade_local_reads_once(self):
+        def legacy(build,progress):
+            return self.data,dict(bridgeGen=self.gen,capabilities=dict(navigationBridge=True,
+                ownerWindow=True,nativePicker=True,readSync=False))
+        old=action(self.ctrl,'enable-auto',self.b.hash,self.options,check=legacy)
+        consent=self.ctrl.consent()
+        opts=dict(confirm=True,generation=old['generation'],upgrade=True)
+        def fallback(build,progress):
+            data,meta=legacy(build,progress)
+            meta['capabilities']['readSyncReason']='contract_mismatch'
+            return data,meta
+        updated=action(self.ctrl,'enable',old['hash'],opts,check=fallback)
+        self.assertEqual(updated['capabilities']['readSyncReason'],'contract_mismatch')
+        self.assertEqual(self.ctrl.consent(),consent)
+        with self.assertRaisesRegex(Incompatible,'upgrade unavailable'):
+            action(self.ctrl,'enable',updated['hash'],opts,check=fallback)
 
     def test_combined_default_then_upgrade_and_revoke(self):
         first=self.enable()
@@ -197,7 +214,7 @@ class CombinedGrant(Fixture):
         before=self.ctrl.consent()
         options=dict(self.options,generation=first['generation'],upgrade=True)
         def upgraded(b,_):
-            return self.data,dict(bridgeGen=self.gen,capabilities=dict(navigationBridge=True,ownerWindow=True,nativePicker=True))
+            return self.data,dict(bridgeGen=self.gen,capabilities=dict(navigationBridge=True,ownerWindow=True,nativePicker=True,readSync=True))
         def apply(check=upgraded,**changes):
             return action(self.ctrl,'enable',first['hash'],dict(options,**changes),check=check)
         for invalid in [dict(clearDisabled=True),dict(generation=0),dict(confirm=False)]:
