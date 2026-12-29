@@ -110,6 +110,7 @@ function choiceLine(question,choice,english) {
 export function checkRevision(task,input) {
   if (!task.canReply || !task.session ||
       input.version!==(task.version ?? null) || input.at!==task.at ||
+      (input.roundId ?? null)!==(task.roundId ?? null) ||
       input.revision!==(task.question?.revision ?? null)) throw new Error('任务已变化，请重新打开详情')
 }
 
@@ -197,7 +198,7 @@ export function conversationLock() {
 export function replyHandler(run=cli,storage=new Map(),lock=conversationLock(),verify) {
   // Follow-ups belong to one completion, independently of prior question receipts.
   function storageKey(task) {
-    const turn = task.lane==='done' ? ['done',task.at] : task.question?.event || task.at
+    const turn = task.lane==='done' ? ['done',task.roundId ?? task.at] : task.question?.event || task.at
     return createHash('sha256').update(JSON.stringify([
       task.host,task.id,turn
     ])).digest('hex')

@@ -154,7 +154,8 @@ export function modelSwitcher(request,sync) {
         $('composeHead').after(box)
       }
       trigger.hidden=false
-      context={data,at,input:{id:row.id,at:row.at,version:data.version,revision:data.revision}}
+      context={data,at,input:{id:row.id,at:row.at,version:data.version,revision:data.revision,
+        ...(row.roundId ? {roundId:row.roundId} : {})}}
       void load(context)
     } else if (context?.state && context.at!==at && !context.pending && !context.choosing && !context.writing && !blocked) {
       context.at=at

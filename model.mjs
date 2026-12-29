@@ -101,7 +101,12 @@ function nativeTurn(host, agent, session) {
   return {key:agent.paneKey, at:agent.updatedAt}
 }
 
-function hostRows(source, now, retained) {
+function resultHash(agent) {
+  const text = agent.lastAssistantMessage?.trim()
+  return text ? createHash('sha256').update(text).digest('hex') : undefined
+}
+
+function hostRows(source, now, retained, rounds) {
   const {host,bots,items,workers,agents} = source
   const {rows,byId,indexed} = workspaceIndex(source,now)
   const result = []
@@ -187,9 +192,22 @@ function hostRows(source, now, retained) {
       jump = {kind:'session',id:a.worktreeId,session}
     }
     const native = lane==='done' ? nativeTurn(host,a,session) : undefined
+    // A Bot chat may host unrelated items. Only move the card if we saw this
+    // exact item and chat finish together before the chat became active.
+    const ownChat = parent?.lane==='done' && session && session===parent.session && a.kind==='chat'
+    const prior = ownChat && rounds[parent.id]
+    if (ownChat && lane!=='done' && prior && prior.closedAt===parent.closedAt &&
+        prior.chat===chatKey(session) && a.updatedAt>=parent.closedAt) {
+      Object.assign(parent,{lane,at:a.updatedAt,question:null,choices:[],canReply:false,
+        followUp:true,awaitingAnswer:false,detail:a.lastAssistantMessage || '',context:text.context || '',
+        note:text.note || '',hint:lane==='needs'?'待确认':a.agent})
+      continue
+    }
     if (parent && (parent.lane !== 'done' || lane === 'done')) {
-      if (parent.lane==='done' && session===parent.session && a.kind==='chat') {
+      if (ownChat) {
         parent.native = native
+        parent.completedChat = chatKey(session)
+        parent.resultHash = resultHash(a)
         // A follow-up can finish after the Bot closed the original item.
         parent.at = Math.max(parent.at,a.updatedAt)
         if (a.lastAssistantMessage && !parent.detail.includes(a.lastAssistantMessage)) {
@@ -219,7 +237,7 @@ function hostRows(source, now, retained) {
       owner, source:isBot ? 'bot':'project', botId:isBot ? botIds.get(a.workspace) : null,
       session, jump, canReply:Boolean(session && a.kind === 'chat'),
       hint:lane === 'needs' ? '待确认' : a.agent, workspace:a.workspace,
-      agent:a.agent, detail:a.lastAssistantMessage || ''
+      agent:a.agent, detail:a.lastAssistantMessage || '',resultHash:lane==='done'?resultHash(a):undefined
     })
   }
   for (const space of rows) {
@@ -270,9 +288,13 @@ function archivedJump(old, feed) {
   return candidates[0]?.score > 0 ? {...candidates[0].space.jump} : null
 }
 
-export function build({data,problems}, now = Date.now(), retained = {}) {
+function chatKey(session) {
+  return createHash('sha256').update(session).digest('hex')
+}
+
+export function build({data,problems}, now = Date.now(), retained = {}, rounds = {}) {
   const hosts = data.map(d=>d.host)
-  const feeds = data.map(d=>({host:d.host, ...hostRows(d,now,retained)}))
+  const feeds = data.map(d=>({host:d.host, ...hostRows(d,now,retained,rounds)}))
   const rows = feeds.flatMap(feed=>feed.rows)
   const ids = new Set(rows.map(r=>r.id))
   const feedFor = host => feeds.find(feed=>feed.host.id===host)
@@ -326,7 +348,7 @@ export function summary(board, read) {
     replied:!!row.replied,awaitingAnswer:!!row.awaitingAnswer && !row.agentNeedsAction,
     schedule:row.lane==='waiting' ? row.schedule : null,
     workspace:row.workspace || (row.children || []).map(c=>c.workspace).join(' '),
-    read:row.lane==='done' && read[row.id]===row.at,
+    read:row.lane==='done' && read[row.id]===row.at,roundId:row.roundId ?? null,
     jump:!!row.jump,target:row.jump?.kind || null,sessionLink:sessionLink(row),
     canReply:!!row.canReply,revision:row.question?.revision || null
   }))}

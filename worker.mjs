@@ -1,5 +1,5 @@
 import {linkTarget} from './panel/session-link.js'
-import {readBridge,completionState} from './read-state.mjs'
+import {readBridge,completionState,sameCompletion} from './read-state.mjs'
 import {collector} from './sources.mjs'
 import {createRefreshScheduler} from './refresh-scheduler.mjs'
 import {readBotSidebar} from './bot-sidebar.mjs'
@@ -70,6 +70,11 @@ export default function activate(orca) {
       await orca.storage.set('completion-v2',updated)
     }
     state = updated
+    // Don't change the round on rows held by in-flight detail or reply requests.
+    next = {...next,rows:next.rows.map(row=>{
+      const roundId = row.lane==='done' ? state.rounds[row.id].id : undefined
+      return row.roundId===roundId ? row : {...row,roundId}
+    })}
     if (local) native.request(changes.map(c=>c.row))
     next.counts.unread = next.rows.filter(r=>r.lane==='done' && state.seen[r.id]!==r.at).length
     const status = await countsFor(next)
@@ -100,14 +105,14 @@ export default function activate(orca) {
       if (sidebar[host.id]?.length) host.sidebar = sidebar[host.id]
     }
     await serialize(async ()=>{
-      const next = build(feed,Date.now(),state.inbox)
+      const next = build(feed,Date.now(),state.inbox,state.rounds)
       await syncReplies(next,reply.receipts)
       const previousLog = board?.log
       const status = await publish(next)
       await syncBotBadges(feed.data,next)
-      next.log = JSON.stringify({hosts:feed.data.map(d=>[d.host.name,d.bots.length,d.trees.length,d.agents.length]),
+      board.log = JSON.stringify({hosts:feed.data.map(d=>[d.host.name,d.bots.length,d.trees.length,d.agents.length]),
         counts:next.counts,issues:next.problems.map(p=>p.code),badge:status.text})
-      if (next.log!==previousLog) console.info('看板同步',next.log)
+      if (board.log!==previousLog) console.info('看板同步',board.log)
     })
   }
 
@@ -138,7 +143,7 @@ export default function activate(orca) {
       if (!targets.length || input.read===false) throw new Error('请选择未读的完成结果')
       const changes = targets.map(target=>{
         const row = find(target)
-        if (row.lane!=='done' || row.at!==target.at) throw new Error('完成记录已变化，请刷新')
+        if (!sameCompletion(row,target)) throw new Error('完成记录已变化，请刷新')
         return {row,read:true}
       })
       await publish(board,changes,true)
@@ -191,8 +196,11 @@ export default function activate(orca) {
       const status=await rail.status()
       if(!status.active || !status.capabilities?.readSync || input.generation!==status.bridgeGen) return []
       if (!board || !state || Date.now()-board.at>90000) return []
-      const {changes,acknowledge} = native.accept(board.rows,input.turns)
-      const updates = changes.filter(({row,read})=>(state.seen[row.id]===row.at)!==read)
+      const {changes,acknowledge} = native.accept(board.rows,input.turns,Date.now(),state.rounds)
+      const updates = changes.filter(({row,read,start})=>{
+        const round = state.rounds[row.id]
+        return start!==round.start || (!round.confirmed && (state.seen[row.id]===row.at)!==read)
+      })
       if (updates.length) await publish(board,updates)
       return acknowledge
     }).then(acknowledge=>{
@@ -237,7 +245,7 @@ export default function activate(orca) {
     const description = await taskDescription(row)
     const ready=rail.windows.usable(ctx.panel.id)
     const target=child=>resolveNavigationTarget(row,child,ready)
-    return {lane:row.lane,...description,criteria:row.criteria || '',
+    return {lane:row.lane,roundId:row.roundId ?? null,...description,criteria:row.criteria || '',
       urls:row.urls || [],images:imageInfo(row.question),askedAt:row.question?.askedAt || null,
       event:row.question?.event || null,actor:row.question?.actor?.kind || null,
       hasHistory:row.host==='local' && !!row.uid && !row.question?.event,
@@ -282,7 +290,7 @@ export default function activate(orca) {
         const key = String(input.choice?.index ?? 'manual')
         if (!input.answers && !receipts[key]) return
         const state = input.answers ? {receipts} : {key,status:receipts[key]}
-        orca.panels.post('reply-state',{id:task.id,at:task.at,revision:task.question?.revision || null,...state})
+        orca.panels.post('reply-state',{id:task.id,at:task.at,roundId:task.roundId ?? null,revision:task.question?.revision || null,...state})
       }).catch(()=>console.warn('答复状态同步失败'))
       // A collection begun before submission may still contain the old question.
       void schedule.afterCurrent()

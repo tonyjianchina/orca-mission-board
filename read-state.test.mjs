@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {build, summary} from './model.mjs'
-import {completionState,readBridge} from './read-state.mjs'
+import {completionState,readBridge,sameCompletion} from './read-state.mjs'
+import {checkRevision,replyHandler} from './actions.mjs'
 import {initial,select} from './panel/filter.js'
 import {day} from './sources.mjs'
 
@@ -23,18 +24,17 @@ test('完成总数包含未读，筛选范围和连续阅读顺序独立',()=>{
   const filter = {...initial,lane:'unread'}
   const reading = select(first,filter).unread
   const after = summary(board,{[reading[0].id]:now})
-  const open = select(after,filter,reading)
+  const open = select(after,filter)
   assert.equal(open.counts.done,3)
   assert.equal(open.unread.length,2)
-  assert.equal(open.groups[0].rows[0].id,reading[0].id)
-  assert.equal(select(after,filter).groups[0].rows.length,2)
+  assert.deepEqual(open.groups[0].rows,reading.slice(1))
   assert.equal(select(after,{...filter,query:'结果 b'}).unread.length,1)
   assert.equal(select(after,initial).groups[3].rows.at(-1).id,reading[0].id)
   const updated = summary(board,{[reading[0].id]:now})
   updated.rows[2].at=now+1
   updated.rows.reverse()
-  const refreshed = select(updated,filter,reading)
-  assert.deepEqual(refreshed.groups[0].rows.map(r=>r.id),reading.map(r=>r.id))
+  const refreshed = select(updated,filter)
+  assert.deepEqual(refreshed.groups[0].rows.map(r=>r.id),[reading[2].id,reading[1].id])
   assert.equal(refreshed.unread.length,2)
 })
 
@@ -52,7 +52,98 @@ test('初次接入沿用旧记录，原生未读可恢复，跨天仅保留未�
   const after = completionState(archived,state,[{row,read:true}])
   assert.equal(build(feed(),now+day+2,after.inbox).counts.done,0)
   const latest = build(feed([agent('two',now+day+500)]),now+day+501)
-  assert.ok(completionState(latest,after).inbox[row.id])
+  assert.equal(completionState(latest,after).inbox[row.id],undefined)
+})
+
+test('仅改名、时间、主机短暂缺失不重复提醒。结果变化即使同时间也换轮且隔离回执',async()=>{
+  const input={...agent('a'),lastAssistantMessage:'first answer'}
+  const old=build(feed([input]),now)
+  const [row]=old.rows
+  const {id}=row
+  const first=completionState(old,empty,[{row,read:true}])
+  const offline=completionState(build({data:[],problems:[{code:'offline'}]},now+1),first)
+  const newer={...input,title:'改名',updatedAt:now+10}
+  const board=build(feed([newer]),now+10)
+  const kept=completionState(board,offline)
+  const roundId=kept.rounds[id].id
+  assert.equal(roundId,first.rounds[id].id)
+  assert.equal(kept.seen[id],now+10)
+  assert.ok(sameCompletion({...board.rows[0],roundId},{id,at:now,roundId}))
+  assert.equal(JSON.stringify(kept.rounds).includes(input.lastAssistantMessage),false)
+  const next=build(feed([{...newer,lastAssistantMessage:'second answer'}]),now+11)
+  const fresh=completionState(next,kept)
+  const second={...next.rows[0],roundId:fresh.rounds[id].id}
+  assert.ok(fresh.inbox[id])
+  assert.notEqual(second.roundId,roundId)
+  assert.equal(sameCompletion(second,{id,at:second.at,roundId}),false)
+  assert.throws(()=>checkRevision(second,{at:second.at,revision:null,version:null,roundId}),/已变化/)
+  const keys=[]
+  const replies=replyHandler(undefined,{get:key=>keys.push(key)})
+  for (const r of [{...row,roundId},{...board.rows[0],roundId},second]) await replies.receipts(r)
+  assert.equal(keys[0],keys[1])
+  assert.notEqual(keys[0],keys[2])
+  const expired=completionState(build(feed(),now+day+100),kept)
+  assert.equal(expired.rounds[id],undefined)
+})
+
+test('已完成 Bot 主会话重跑、待确认只保留一张活动卡，再完成或重新关闭才提醒',()=>{
+  const item={uid:'bot',number:8,status:'done',closedAt:now-5,title:'任务',owner:{name:'B',botId:'b'},chat:{id:'a'}}
+  const snapshot=(state,change={},previous={})=>build(feed([{...agent('a'),state,lastAssistantMessage:'ok'}],
+    [{...item,...change}]),now,previous.inbox,previous.rounds)
+  const board=snapshot('done')
+  const [row]=board.rows
+  const {id}=row
+  const first=completionState(board,empty,[{row,read:true}])
+  assert.equal(completionState(snapshot('done',{title:'新标题',version:9}),first).seen[id],now)
+  assert.ok(completionState(snapshot('done',{closedAt:now-2}),first).inbox[id])
+  for (const [state,lane] of [['working','running'],['blocked','needs']]) {
+    const active=snapshot(state,{},first)
+    assert.deepEqual(active.rows.map(r=>[r.id,r.lane]),[[id,lane]])
+    assert.ok(!active.rows[0].canReply && !active.rows[0].question)
+    const moved=completionState(active,first)
+    assert.deepEqual(snapshot(state,{},moved).rows.map(r=>r.lane),[lane])
+    assert.ok(!moved.seen[id] && !moved.inbox[id])
+    const next=completionState(board,moved)
+    assert.ok(next.inbox[id])
+    assert.notEqual(next.rounds[id].id,first.rounds[id].id)
+  }
+})
+
+test('原生历史未读可恢复，显式已读重启后不反弹，start 前进判新、迟到回执不跨轮',()=>{
+  const board=build(feed([agent('a')]),now)
+  const [row]=board.rows
+  const {id}=row
+  const mark=(state,read,start)=>completionState(board,state,[{row,read,start}])
+  const legacy=completionState(board,{...empty,seen:{[id]:now}})
+  assert.ok(mark(legacy,false,10).inbox[id])
+  const local=JSON.parse(JSON.stringify(mark(legacy,true)))
+  const bound=mark(local,false,10)
+  assert.equal(bound.seen[id],now)
+  assert.equal(mark(bound,false,10).seen[id],now)
+  const next=mark(bound,false,20)
+  assert.notEqual(next.rounds[id].id,bound.rounds[id].id)
+  assert.ok(mark(next,true,10).inbox[id])
+  const bridge=readBridge()
+  const turn=[[row.native.key,now,10,true]]
+  const old={...row,roundId:bound.rounds[id].id}
+  bridge.accept([old],turn,now)
+  bridge.request([old],now)
+  assert.deepEqual(bridge.accept([{...row,roundId:next.rounds[id].id}],turn,now+1).acknowledge,[])
+})
+
+test('无正文的工作区需观测到新一轮活动，同名配对主机阅读状态独立',()=>{
+  const data=feed().data[0]
+  const create=(state,at)=>build({data:[host,{id:'other',name:'本机'}].map(host=>({...data,host,
+    spaces:[{id:'w',name:'W',status:{state,lastActivityAt:at}}]})),problems:[]},at)
+  const initial=create('done',now)
+  const [row,other]=initial.rows
+  const first=completionState(initial,empty,[{row,read:true}])
+  const second=completionState(create('done',now+1),first)
+  assert.equal(second.seen[row.id],now+1)
+  assert.ok(second.inbox[other.id])
+  const working=completionState(create('working',now+2),second)
+  assert.equal(working.inbox[other.id],undefined)
+  assert.ok(completionState(create('done',now+3),working).inbox[row.id])
 })
 
 test('旧回执、同名远端会话和同工作区兄弟会话不能代替本机本轮结果',()=>{

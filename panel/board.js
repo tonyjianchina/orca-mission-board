@@ -278,7 +278,7 @@ function renderList() {
   if (state.host!=='all' && !hosts.has(state.host)) state.host='all'
   const scope = directoryFor(board,state)
   if (state.owner && !scope.owners.has(state.owner)) state.owner = null
-  const {groups,counts,quiet,unread} = select(board,state,reading,scope.owners)
+  const {groups,counts,quiet,unread} = select(board,state,scope.owners)
   controls({...counts,unread:unread.length})
   nav.render(state,scope)
   const focused = document.activeElement
@@ -301,7 +301,7 @@ function renderList() {
 let renderedList
 function render() {
   if (!board) return
-  const key = JSON.stringify([board.hosts,board.rows,state,reading.map(r=>r.id),new Date().toDateString()])
+  const key = JSON.stringify([board.hosts,board.rows,state,new Date().toDateString()])
   if (key!==renderedList) {
     renderList()
     renderedList = key
@@ -403,11 +403,12 @@ function syncDetail() {
   syncJump(row)
   updateReading()
   if (!detail) return
-  const sameVersion = row && row.at===selected.at && row.revision===detail.revision
+  const sameRound = row && row.roundId===selected.roundId
+  const sameVersion = sameRound && row.at===selected.at && row.revision===detail.revision
   const accepted = fullyReplied(detail.choices,detail.receipts)
   const waiting = row?.lane==='waiting' && row.replied
   const stale = !sameVersion || (row.lane!==selected.lane && !waiting)
-  if (stale && row && (waiting || accepted) && !sending && !$('reply').value) {
+  if (stale && sameRound && row.lane!=='done' && (waiting || accepted) && !sending && !$('reply').value) {
     void openDetail(row)
     return
   }
@@ -457,7 +458,7 @@ function syncDetail() {
   }
   if (blocked && !sending && (stale || selected.canReply)) {
     const received = Object.values(detail.receipts).includes('accepted')
-    if (stale && (received || waiting)) {
+    if (stale && sameRound && row.lane===selected.lane && (received || waiting) && row.lane!=='done') {
       feedback(row?.lane==='needs' ? t('任务有新的待处理内容，请重新打开详情') : t('原会话已接收，任务已更新'),false,true)
       return
     }
@@ -465,16 +466,19 @@ function syncDetail() {
     if (!row) return feedback(t('当前列表中已找不到此任务'),false,true)
     // Do not silently carry an old answer over to another chat or question.
     const draft=$('reply').value
-    const canKeepDraft=board.modelBridge && row.canReply && row.sessionLink &&
+    const canKeepDraft=sameRound && board.modelBridge && row.canReply && row.sessionLink &&
       row.sessionLink===selected.sessionLink && row.revision===detail.revision && !drafts.has(draftKey(row))
     if (modelControls.busy() || (draft && !canKeepDraft)) return feedback(t('任务已更新，请重新打开详情'),true,true)
+    const moved = row.lane!==selected.lane
+    const notice = moved ? t('任务已转为')+lanes[row.lane] :
+      !sameRound && row.lane==='done' ? t('有新的完成结果') : t('任务已更新')
     let review=$('feedback').querySelector('.review')
-    if (!review) {
-      feedback(t('任务已更新'),false,true)
+    if (!review || $('feedback').firstChild.textContent!==notice) {
+      feedback(notice,false,true)
       review=el('button','review')
       $('feedback').append(review)
     }
-    review.textContent=t(draft?'重读并保留草稿':'重新读取详情')
+    review.textContent=t(draft?'重读并保留草稿':moved?'查看最新进展':'重新读取详情')
     review.onclick=()=>{
       if (!board.rows.includes(row) || selected?.id!==row.id) return
       if (draft) drafts.set(draftKey(row),draft)
@@ -644,7 +648,7 @@ function cardFor(id) {
 }
 
 function draftKey(row) {
-  return JSON.stringify([row.id,row.revision,row.at])
+  return JSON.stringify([row.id,row.roundId,row.revision,row.at])
 }
 
 function closeDetail(restoreFocus=true) {
@@ -659,10 +663,7 @@ function closeDetail(restoreFocus=true) {
   selected = null
   detail = null
   $('reply').value = ''
-  if (reading.length) {
-    reading = []
-    render()
-  }
+  reading = []
   if (restoreFocus) {
     const current = card && cardFor(card.dataset.rowId)
     const trigger = current?.querySelector('.'+triggerClass) || current?.querySelector('.title') || $('board')
@@ -684,8 +685,10 @@ function showDetail(r,trigger) {
 }
 
 async function openDetail(r,trigger) {
-  if (!reading.some(item=>item.id===r.id)) {
-    reading = r.lane==='done' && !r.read ? select(board,state).unread : []
+  // Only a card click starts a batch. Stepping and reloading keep the anchor.
+  if (trigger) {
+    reading = r.lane==='done' && !r.read
+      ? select(board,state).unread.map(({id,roundId})=>({id,roundId})) : []
   }
   // The same card may be opened twice while its first request is still in flight.
   const selection = {...r}
@@ -721,9 +724,11 @@ async function openDetail(r,trigger) {
   try {
     const [data,native] = await Promise.all([request('detail',{id:r.id}),renderer])
     if (selected!==selection) return
-    if (data.at!==r.at || data.revision!==r.revision) throw new Error(t('任务已变化，请重新打开'))
+    if (data.at!==r.at || data.revision!==r.revision || (data.roundId ?? null)!==(r.roundId ?? null) ||
+        data.lane!==r.lane) throw new Error(t('任务已变化，请重新打开'))
     displayDetail(r,data,native)
-    if (r.lane==='done' && !r.read && data.lane==='done') {
+    if (selected===selection && r.lane==='done' && !r.read &&
+        board.rows.some(row=>row.id===r.id && row.lane==='done' && row.roundId===r.roundId)) {
       await markRead([r],null,selection)
     }
   } catch(error) {
@@ -741,7 +746,7 @@ async function submit(answer) {
   syncDetail()
   feedback(t('正在提交…'))
   try {
-    const result = await request('reply',{id:row.id,at:row.at,version:current.version,
+    const result = await request('reply',{id:row.id,at:row.at,roundId:row.roundId,version:current.version,
       revision:current.revision,...answer,confirm:true,locale,modelRevision:modelControls.revision()})
     for (const key of keys) current.receipts[key] = 'accepted'
     if (manual) drafts.delete(draftKey(row))
@@ -788,7 +793,7 @@ async function markRead(rows,control,origin) {
     closeDetail(false)
   }
   try {
-    await request('mark',{rows:rows.map(({id,at})=>({id,at}))})
+    await request('mark',{rows:rows.map(({id,at,roundId})=>({id,at,roundId}))})
     await fetchBoard()
   } catch(error) {
     message(t('已读状态保存失败 · ')+error.message,origin)
@@ -805,7 +810,8 @@ function updateReading() {
   // Keep the original order. Even an archived result that disappeared after
   // marking it read still anchors the drawer until the reader moves on.
   const current = new Map(board.rows.filter(r=>r.lane==='done').map(r=>[r.id,r]))
-  const available = reading.filter(r=>r.id===selected.id || current.has(r.id))
+  const available = reading.filter(r=>r.id===selected.id ||
+    (current.has(r.id) && current.get(r.id).roundId===r.roundId))
   const index = available.findIndex(r=>r.id===selected.id)
   $('reading').hidden = index<0
   if (index<0) return
@@ -902,7 +908,8 @@ const visible = observeVisibility(request,()=>fetchBoard())
 api.plugin.on('updated',()=>visible() && fetchBoard())
 api.plugin.on('model-changed',data=>modelControls.changed(data.id))
 api.plugin.on('reply-state',data=>{
-  if (!detail || selected.id!==data.id || selected.at!==data.at || detail.revision!==data.revision) return
+  if (!detail || selected.id!==data.id || selected.at!==data.at || selected.roundId!==data.roundId ||
+      detail.revision!==data.revision) return
   if (data.receipts) Object.assign(detail.receipts,data.receipts)
   else detail.receipts[data.key] = data.status
   syncDetail()

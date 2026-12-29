@@ -14,7 +14,7 @@ Click the counts at the bottom left or run **Open Mission Board**. The board fol
 
 - **Groups** shows bots with board entries in their Orca folders and pinned order within each host. Press ⌘K to search by folder, bot or project, then use [ and ] to move between groups.
 - **Needs review** brings requests to the top. A single-choice answer can send immediately. Use Submit for multi-select questions and Enter to send text.
-- **Unread** filters completed tasks. Opening a result marks it read. Use the arrow keys to continue reading and Esc to go back.
+- **Unread** shows completed results until their details load successfully. Renaming a task or updating its timestamp keeps it read. Tasks that resume move to their current column, and new results appear as unread. Use the arrow keys to continue through the original batch and Esc to go back.
 - **Open** takes you to the bot chat or project workspace when available. A paired host may open its own window.
 
 ![Sample tasks shown in board, detail and unread views](assets/walkthrough.gif)

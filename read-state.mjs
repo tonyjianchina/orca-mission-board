@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto'
 import {day} from './sources.mjs'
 
 // A request to acknowledge is valid for one observed completion only. Never
@@ -5,7 +6,7 @@ import {day} from './sources.mjs'
 export function readBridge() {
   const observed = new Map()
   const requested = new Map()
-  function accept(rows, turns, now = Date.now()) {
+  function accept(rows, turns, now = Date.now(), rounds = {}) {
     const changes = []
     const acknowledge = []
     if (!Array.isArray(turns)) return {changes,acknowledge}
@@ -24,16 +25,19 @@ export function readBridge() {
       const row = targets.get(key)
       if (!row || row.native.at !== at || !Number.isSafeInteger(start) || start <= 0 ||
           !Number.isSafeInteger(at) || typeof unread !== 'boolean') continue
+      const round = rounds[row.id]
+      if (round && (start<=round.floor || start<round.start)) continue
       const intent = requested.get(key)
-      if (intent && intent.start === start && intent.id===row.id && intent.resultAt===row.at && unread) {
+      if (intent && intent.start === start && intent.id===row.id && intent.resultAt===row.at &&
+          intent.roundId===row.roundId && unread) {
         acknowledge.push(key)
         continue
       }
       requested.delete(key)
       // Always compare with the durable snapshot in the worker. If a write
       // failed or the host declined an acknowledgement, the next poll heals it.
-      changes.push({row,read:!unread})
-      observed.set(key,{id:row.id,resultAt:row.at,start,at,unread,seen:now})
+      changes.push({row,read:!unread,start})
+      observed.set(key,{id:row.id,roundId:row.roundId,resultAt:row.at,start,at,unread,seen:now})
     }
     for (const [key,last] of observed) {
       if (!targets.has(key) || now-last.seen > 60000) observed.delete(key)
@@ -46,13 +50,46 @@ export function readBridge() {
       if (!row.native) continue
       const {key,at} = row.native
       const last = observed.get(key)
-      if (last?.unread && last.at === at && last.id === row.id &&
+      if (last?.unread && last.at === at && last.id === row.id && last.roundId===row.roundId &&
           last.resultAt === row.at && now-last.seen <= 30000) {
-        requested.set(key,{id:row.id,resultAt:row.at,at,start:last.start,expires:now+30000})
+        requested.set(key,{id:row.id,roundId:row.roundId,resultAt:row.at,at,start:last.start,expires:now+30000})
       }
     }
   }
   return {accept,request}
+}
+
+// A timestamp is still used for old readers and for validating replies.
+// Only evidence of another completion invalidates an existing read.
+function completion(row, prior, change, since, seenAt, archived) {
+  const {at,closedAt,resultHash} = row
+  const start = change?.start
+  const fresh = prior && (!prior.id ||
+    (closedAt && prior.closedAt && closedAt!==prior.closedAt) ||
+    (resultHash && prior.hash && resultHash!==prior.hash) ||
+    (start && prior.start && start>prior.start))
+  const round = !prior || fresh
+    ? {id:randomUUID(),floor:prior?.start || prior?.floor || 0}
+    : {...prior}
+  round.at = at
+  if (closedAt) round.closedAt = closedAt
+  if (row.completedChat) round.chat = row.completedChat
+  if (resultHash) round.hash = resultHash
+  // Legacy seen entries and the initial quiet baseline are not explicit
+  // acknowledgements. The native bridge can still restore their unread state.
+  let read = !fresh && (seenAt!==undefined || (!prior && !archived && at<since))
+  if (start && start>round.floor && (!round.start || start>=round.start)) {
+    round.start = start
+    if (!round.confirmed) read = change.read
+  } else if (change && !start) {
+    read = change.read
+    round.confirmed = read
+  }
+  return {round,read}
+}
+
+export function sameCompletion(row,target) {
+  return row.id===target.id && row.lane==='done' && !!row.roundId && row.roundId===target.roundId
 }
 
 // Store the card summary for unread results that may disappear from the
@@ -60,33 +97,42 @@ export function readBridge() {
 export function completionState(board, previous, changes = []) {
   const seen = {...previous.seen}
   const inbox = {...previous.inbox}
+  const rounds = {...previous.rounds}
   const since = previous.since ?? board.at
-  for (const {row,read} of changes) {
-    if (read) seen[row.id] = row.at
-    else delete seen[row.id]
-  }
-  const changed = new Set(changes.map(c=>c.row.id))
-  const done = new Map()
+  const changed = new Map(changes.map(c=>[c.row.id,c]))
+  const present = new Set()
   for (const row of board.rows) {
     const {id,host,lane,at,title,source,owner,note,number} = row
+    present.add(id)
     if (lane!=='done') {
+      // Absence (including an offline host) is not a transition. Only an
+      // observed active task can end the prior round without a new result.
+      if (lane!=='quiet' && (rounds[id]?.id || inbox[id] || seen[id]!==undefined)) {
+        const prior = rounds[id]
+        rounds[id] = {at:board.at,floor:prior?.start || prior?.floor || 0,
+          ...(row.followUp && prior ? {chat:prior.chat,closedAt:prior.closedAt} : {})}
+        delete seen[id]
+      }
       delete inbox[id]
       continue
     }
-    done.set(id,at)
-    if (at < since && !changed.has(id) && inbox[id]?.at !== at && seen[id]===undefined) {
+    const {round,read} = completion(row,rounds[id],changed.get(id),since,seen[id],inbox[id])
+    rounds[id] = round
+    if (read) {
       seen[id] = at
-    }
-    if (seen[id]===at) delete inbox[id]
-    else {
+      delete inbox[id]
+    } else {
       delete seen[id]
       inbox[id] = {id,host,lane,at,title,source,owner:owner || '',
         ...(row.botId ? {botId:row.botId} : {}),
         note:note?.slice(0,500) || '',number:number ?? null}
     }
   }
-  for (const [id,at] of Object.entries(seen)) {
-    if (at < board.at-day && done.get(id)!==at) delete seen[id]
+  for (const id of new Set([...Object.keys(seen),...Object.keys(rounds)])) {
+    if (!present.has(id) && !inbox[id] && (rounds[id]?.at ?? seen[id]) < board.at-day) {
+      delete seen[id]
+      delete rounds[id]
+    }
   }
-  return {since,seen,inbox}
+  return {since,seen,inbox,rounds}
 }

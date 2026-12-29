@@ -157,7 +157,7 @@ test('连续阅读按任务保留顺序，更新、重读、加载失败和移�
   const host={id:'local',name:'本机'}
   const now=Date.now()
   const [a,b,c,d]=['A','B','C','D'].map((title,i)=>({
-    id:'local/agent/'+title,host:host.id,title,lane:'done',at:now-i,source:'project',owner:'看板',canReply:true
+    id:'local/agent/'+title,host:host.id,title,lane:'done',roundId:title,at:now-i,source:'project',owner:'看板',canReply:true
   }))
   let rows=[a,b,c],pending
   const seen={},events=new Map()
@@ -169,7 +169,7 @@ test('连续阅读按任务保留顺序，更新、重读、加载失败和移�
       if (name==='detail') {
         if (pending) return pending.promise
         const row=rows.find(r=>r.id===input.id)
-        return {at:row.at,lane:row.lane,revision:null,choices:[],receipts:{}}
+        return {at:row.at,lane:row.lane,roundId:row.roundId,revision:null,choices:[],receipts:{}}
       }
     }
   }}
@@ -222,14 +222,26 @@ test('连续阅读按任务保留顺序，更新、重读、加载失败和移�
   const slow=pending
   pending=null
   arrow('ArrowLeft')
-  slow.resolve({at:c.at,lane:c.lane,revision:null,choices:[],receipts:{}})
+  slow.resolve({at:c.at,lane:c.lane,roundId:c.roundId,revision:null,choices:[],receipts:{}})
   await delay(0)
   check('B','2 / 3')
   assert.equal(seen[c.id],undefined)
   b.lane='running'
+  b.roundId=null
   await refresh()
   check('B','2 / 3')
   assert.ok($('reply').readOnly)
+  assert.match($('feedback').textContent,/任务已转为进行中/)
+  assert.equal($('feedback').querySelector('.review').textContent,'查看最新进展')
+  $('feedback').querySelector('.review').click()
+  await delay(0)
+  check('B','2 / 3')
+  assert.equal($('phase').textContent,'进行中')
+  c.roundId='new C'
+  await refresh()
+  check('B','2 / 2')
+  assert.ok($('nextResult').disabled)
+  c.roundId='C'
   rows=[d,c,a]
   await refresh()
   check('B','2 / 3')
@@ -244,6 +256,45 @@ test('连续阅读按任务保留顺序，更新、重读、加载失败和移�
   $('close').click()
   arrow('ArrowRight')
   assert.ok($('drawer').hidden)
+})
+
+test('新轮次与旧轮次时间相同，旧回执和迟到详情都不能标读新结果',async t=>{
+  const window=setupPanel(t)
+  const host={id:'local',name:'本机'}
+  const rows=['A','B'].map((title,i)=>({id:title,title,host:'local',at:Date.now()-i,
+    source:'project',owner:'看板',lane:'done',roundId:'old',canReply:true}))
+  const marks=[],events=new Map(),late=Promise.withResolvers()
+  window.orca={plugin:{
+    on:(name,fn)=>events.set(name,fn),
+    async request(name,input) {
+      if (name==='snapshot') return summary({hosts:[host],rows,at:Date.now(),problems:[]},{})
+      if (name==='mark') marks.push(...input.rows)
+      if (name==='detail') {
+        const row=rows.find(r=>r.id===input.id)
+        const data={at:row.at,lane:row.lane,roundId:row.roundId,revision:null,choices:[],receipts:{manual:'accepted'}}
+        if (row.id==='B') await late.promise
+        return data
+      }
+    }
+  }}
+  await import('./board.js?new-round')
+  const $=id=>document.getElementById(id)
+  document.querySelector('.card .title').click()
+  for (let i=0;i<200 && !marks.length;i++) await delay(5)
+  assert.deepEqual(marks.map(r=>r.roundId),['old'])
+  rows[0].roundId='new'
+  await events.get('updated')()
+  await delay(0)
+  assert.match($('feedback').textContent,/有新的完成结果/)
+  assert.ok($('reply').readOnly)
+  $('nextResult').click()
+  rows[1].roundId='new'
+  await events.get('updated')()
+  late.resolve()
+  await delay(0)
+  assert.equal(marks.length,1)
+  assert.ok($('prevResult').disabled)
+  assert.equal($('reading').hidden,false)
 })
 
 test('model writes block every submission path, Escape closes the selector first, stale drafts require review',async t=>{

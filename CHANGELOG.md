@@ -1,6 +1,7 @@
 # v1.7.0 (unreleased)
 
 - Keep Previous, Next and the arrow keys available when a completed task changes or its details fail to load. Reload an updated result in place without losing your reading order.
+- Keep a result read across title and timestamp changes. Return active tasks to their current column and flag new completions separately.
 - Open Orca’s native model picker from the reply sidebar on compatible builds. Search models and agents, adjust reasoning and Fast mode, and keep the current draft. Stage or cancel a different agent for the next message. Require a separate confirmation for Bot Home defaults.
 - Reuse the optional exact navigation integration and keep ordinary replies available in basic mode. On the same Orca version, update the integration explicitly from **Shortcut & diagnostics** and reload the window. The update preserves recovery settings and changes the renderer, which invalidates strict application signature verification.
 - Follow Orca’s Bot folders and pinned order. Search and collapse folders, and distinguish Bots with identical names on the same host.

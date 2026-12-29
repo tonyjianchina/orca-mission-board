@@ -124,7 +124,7 @@ export function searchDirectory(branches,query) {
   })).filter(branch=>branch.children.length)
 }
 
-export function select(board,state,reading=[],owners) {
+export function select(board,state,owners) {
   const names = new Map(board.hosts.map(h=>[h.id,h.name]))
   const words = keywords(state.query)
   if (words.length && !owners) owners = directoryFor(board,state).owners
@@ -147,15 +147,11 @@ export function select(board,state,reading=[],owners) {
   }
   const counts = Object.fromEntries(columns.map(column=>[column.lane,column.rows.length]))
   const done = byLane.get('done')
+  done.sort((a,b)=>Number(!!a.read)-Number(!!b.read) || b.at-a.at)
   const unread = done.filter(row=>!row.read)
-  const positions = new Map(reading.map(({id},index)=>[id,index]))
-  function position(row) {
-    return positions.get(row.id) ?? (row.read ? Infinity : reading.length)
-  }
-  done.sort((a,b)=>position(a)-position(b) || b.at-a.at)
   const groups = columns.filter(column=>!state.lane || state.lane===column.lane)
   if (state.lane==='unread') {
-    groups.push({lane:'done',title:t('未读'),rows:done.filter(row=>position(row)!==Infinity)})
+    groups.push({lane:'done',title:t('未读'),rows:unread})
   }
   return {counts,quiet,groups,unread}
 }
