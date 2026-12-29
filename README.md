@@ -59,6 +59,14 @@ python3 -IB rail/restore.py revoke-revert
 
 Use `revoke` to stop access without changing the application or `revert` for an independent restore. In `conflict-manual-recovery`, preserve the control directory and displaced files. Automatic writes stop. An unknown reconstructable patch only allows explicit restore. A corrupted script cannot be restored automatically.
 
+## Choose a model for a reply
+
+With the optional integration active on a supported build, open a task and click the current model beside **Reply**. For an **Other** answer, focus the text box to reveal the control. Choose a model and an available reasoning level, then click **Apply**. This changes the original conversation and keeps your draft. Send it separately.
+
+Changing agents stages a selection for the next message. You can cancel the selection before sending. Orca determines which agent actually runs. Changing the owner's Bot Home chat can also change the Bot's default for new chats, automations and groups. The board asks for a second confirmation there.
+
+An older integration on the same Orca version needs **Shortcut & diagnostics → Update to enable model switching** and a window reload. Updating changes the renderer and invalidates strict signature verification, as described above. It keeps your recovery choice. Basic replies remain available without this integration.
+
 ## Copy and open a chat link
 
 Click **Copy original chat link** next to the title in the detail pane. Paste the link into the board’s task search box and press Enter or click **Open**. With direct navigation enabled, you can find a chat after its card leaves the board, as long as its history and the host connection are available. Workspaces and terminals without a chat ID have no copy button.

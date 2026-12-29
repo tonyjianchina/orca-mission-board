@@ -11,20 +11,28 @@ async function route(plugins,pluginKey,surface,name,input) {
   return r?.ok && r.value?.output
 }
 function watchBoardReads(store,plugins,pluginKey) {
-  let busy=false, disposed=false
+  let busy=false, disposed=false, again=false
   async function poll() {
-    if (busy || disposed) return
+    if (disposed) return
+    if (busy) { again=true; return }
     busy=true
     try {
-      const replies=await Promise.all(['editor','panel'].map(s=>
+      const surfaces=['editor','panel']
+      const replies=await Promise.all(surfaces.map(s=>
         route(plugins,pluginKey,s,'bridgeHello',{}).catch(()=>null)))
-      for (const reply of replies) {
+      for (const [i,reply] of replies.entries()) {
         if (disposed) return
+        for (const job of reply?.models || [])
+          void runModelJob(job,()=>!disposed).then(output=>
+            route(plugins,pluginKey,surfaces[i],'completeModel',{token:job.token,...output})).catch(()=>{})
         if (reply?.token) void navigateBoardTask(plugins,pluginKey,reply.token,()=>!disposed)
       }
       if (__mbFocusInput && replies.some(r=>r?.readSync) && !disposed)
         await syncBoardReads(store,plugins,pluginKey,()=>!disposed)
-    } catch {} finally { busy=false }
+    } catch {} finally {
+      busy=false
+      if(again) {again=false;void poll()}
+    }
   }
   const timer=setInterval(poll,5000)
   return {pluginKey,poll,stop(){disposed=true;clearInterval(timer)}}
@@ -151,4 +159,53 @@ async function selectBoardTask({host,worktree,session,requestStartedAt=Date.now(
   } catch(e) {
     return !valid()?'cancelled':e==='timeout'?'timeout':'failed'
   } finally {done=true}
+}
+
+// Use the host's pane-key decoder and status feed. Never return chat text,
+// provider credentials, a history page, or arbitrary RPC responses.
+async function runModelJob(job,current) {
+  let release,writing=false
+  try {
+    const {host,paneKey,sessionId,action,params}=job
+    if(!__mbRpc || !__mbFeed || __mbPane(paneKey)!==sessionId) return {error:'changed'}
+    const target=host==='local'?{kind:'local'}:{kind:'environment',environmentId:host}
+    const rpc=(key,args)=>__mbRpc(target,'agentSession.'+key,args)
+    const feed=__mbFeed(target)
+    const live=()=>feed.getSessionObservation(sessionId)==='live' && feed.getSnapshot().get(sessionId)
+    release=feed.activate()
+    // A paired host's feed may have no other subscribers in this window.
+    for(let i=0;i<40 && !live() && current();i++)
+      await new Promise(resolve=>setTimeout(resolve,50))
+    const valid=()=>current() && Date.now()<job.deadline && live()?.sessionId===sessionId
+    if(!valid()) return {error:'offline'}
+    const stamp=()=>{
+      const {agent,model,effort,stagedTargetSelection:staged}=live()
+      return JSON.stringify([agent,model,effort,staged?.agent,staged?.options,staged?.permissionMode])
+    }
+    // plugin.request validates JSON recursively, including nested model rows.
+    const serial=value=>JSON.parse(JSON.stringify(value))
+    const models=list=>list?.map(({id,label,efforts,chatEfforts,defaultEffort,isDefault})=>
+      ({id,label,efforts:chatEfforts??efforts,defaultEffort,isDefault}))
+    if(action==='catalog') {
+      const result=await rpc('modelCatalog',{agent:job.agent,sessionId,waitForListing:true})
+      return serial({models:models(result.models)})
+    }
+    if(action==='read') {
+      const [{current:options,models:list},history]=await Promise.all([
+        rpc('options',{sessionId}),job.fenced && rpc('history',{sessionId,direction:'tail',limit:1})])
+      const {agent,model,effort,stagedTargetSelection:staged}=live()||{}
+      if(!valid() || !agent) return {error:'changed'}
+      return serial({stamp:stamp(),agent,model:options.model||model,effort:options.effort||effort,
+        staged:staged && {agent:staged.agent,options:staged.options,modelLabel:staged.modelLabel,
+          permissionMode:staged.permissionMode},models:models(list),fence:history?.ok && history.page?.fence})
+    }
+    if(params?.envelope?.sessionId!==sessionId || job.stamp!==stamp() ||
+        !((action==='setOption' && ['model','effort'].includes(params.key)) || action==='setTargetSelection'))
+      return {error:'changed'}
+    writing=true
+    const result=await rpc(action,params)
+    if(result?.ok===true && !result.refusal) return {ok:true}
+    return {error:result?.refusal?'refused':'uncertain'}
+  } catch { return {error:writing?'uncertain':'offline'} }
+  finally { release?.() }
 }

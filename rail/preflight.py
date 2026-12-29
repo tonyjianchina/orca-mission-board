@@ -12,7 +12,7 @@ from discover import (Build, Incompatible, require, sha, companion, encode, inje
 
 HERE=Path(__file__).resolve().parent
 ANALYZER=HERE/'vendor/analyzer.cjs'
-GENERATOR='1.6.0'
+GENERATOR='1.7.0'
 RESULTS=('protocolFetchResult','reactEntryResult','navigationResult','coldStartResult')
 
 
@@ -35,12 +35,18 @@ def analyzer():
 
 
 def generate(b,bindings):
-    args=','.join(bindings.get(k,'null') for k in ('store','workspace','host','tab','focus','frames'))
+    args=','.join(bindings.get(k,'null') for k in ('store','workspace','host','tab','focus','frames','rpc','feed','pane'))
     module=(HERE/'vendor'/('read.js' if bindings.get('focus') else 'bridge.js')).read_text()
+    # A build without the three optional bindings needs only the smaller
+    # navigation bundle. The enclosing factory still has the same arity.
+    if not bindings.get('rpc'):
+        start=module.index('async function runModelJob(')
+        end=module.index('async function syncBoardReads(',start) if bindings.get('focus') else len(module)
+        module=module[:start]+'async function runModelJob(){}'+module[end:]
     source=module.replace('./__MB_OPEN__.js',bindings['open']).replace('__MB_REVEAL__',bindings['reveal']).replace(
         '__MB_INVENTORY__',bindings['inventory'])
     payload=(';const useLocalMissionBoardRail=((__mbStore,__mbActivateWorktree,__mbTabHost,__mbActivateTab,'
-             '__mbFocusInput,__mbFrames)=>{'+source+'return useLocalMissionBoardRail})('+args+');')
+             '__mbFocusInput,__mbFrames,__mbRpc,__mbFeed,__mbPane)=>{'+source+'return useLocalMissionBoardRail})('+args+');')
     require(payload.count('GENERATION12')==1,'bridge placeholder')
     gen=sha(b.base+GENERATOR.encode()+payload.encode())[:12]
     payload=payload.replace('GENERATION12',gen)
@@ -131,4 +137,5 @@ for(let i=0;i<2;i++) {
         require(time.monotonic()<=deadline,'preflight timeout')
         if trial:
             trial(root,b,graph,bindings)
-        return candidate,dict(bridgeGen=gen,capabilities=dict(navigationBridge=True,readSync=bool(bindings.get('focus'))))
+        return candidate,dict(bridgeGen=gen,capabilities=dict(navigationBridge=True,readSync=bool(bindings.get('focus')),
+            modelBridge=bool(bindings.get('rpc') and bindings.get('feed') and bindings.get('pane'))))

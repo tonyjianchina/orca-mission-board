@@ -218,6 +218,7 @@ kbd {font-family:inherit;font-size:11px;font-weight:500;color:var(--sub);backgro
 #close {flex:none;font:21px/1.1 sans-serif;width:30px;height:30px;padding:0;color:var(--sub)}
 #jump {font-size:12px;font-weight:550;padding:6px;color:var(--link);white-space:normal;word-break:keep-all;text-wrap:balance}
 #feedback:not(:empty) {margin-top:8px;color:var(--copy);font-size:12px;padding:8px 10px;background:var(--canvas);border-radius:6px}
+#feedback .review {margin-left:8px;padding:2px 6px;color:var(--blue)}
 #feedback.error {color:color-mix(in srgb,#df5252 70%,var(--fg))}
 .sheet {flex:1;min-height:0;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;padding:20px var(--pad) 32px}
 .detail-heading {display:flex;align-items:flex-start;gap:8px;margin-bottom:6px}
@@ -290,13 +291,32 @@ kbd {font-family:inherit;font-size:11px;font-weight:500;color:var(--sub);backgro
 #compose.other {position:relative;margin:0;border:1px solid var(--hair);border-top:0;
   border-radius:0 0 10px 10px;padding:0 6px 6px}
 #compose.other:before {content:attr(data-number);position:absolute;top:9px;left:15px;pointer-events:none}
-#compose.other label {position:absolute;clip-path:inset(50%)}
+#compose.other #recipient {position:absolute;clip-path:inset(50%)}
 #compose.other textarea {margin:0;min-height:36px;height:36px;resize:none;padding:7px 9px 7px 35px;
   background:transparent;border-color:transparent}
 #compose.other:focus-within textarea,#compose.other textarea:not(:placeholder-shown) {
   height:76px;resize:vertical;background:var(--bg)}
 #compose.other .bar {margin:6px 4px 2px}
-#compose.other:not(:focus-within):has(textarea:placeholder-shown) .bar {display:none}
+#compose.other:not(:focus-within):has(textarea:placeholder-shown):has(#modelOptions[hidden]) .bar {display:none}
+#composeHead,.model-actions {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#modelTrigger {margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--copy);font-size:11.5px;
+  max-width:100%;min-width:0;border-radius:14px;padding:3px 9px;background:var(--bg)}
+#modelTrigger:hover,#modelTrigger[aria-expanded=true],#modelTrigger.staged {background:var(--selection);color:var(--blue)}
+#modelTrigger span {min-width:0;overflow:hidden;text-overflow:ellipsis}
+#modelTrigger:after {content:"";flex:none;width:5px;height:5px;border:solid currentColor;
+  border-width:0 1px 1px 0;transform:translateY(-1px) rotate(45deg)}
+#modelTrigger[aria-expanded=true]:after {transform:translateY(1px) rotate(225deg)}
+#modelOptions {padding:10px 0 5px;font-size:12px}
+.model-fields {display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(125px,100%),1fr))}
+.model-fields label {min-width:0}
+.model-fields select {width:100%;display:block;margin-top:3px;padding:5px;color:var(--fg);background:var(--bg)}
+.model-actions {margin-top:8px}
+#modelApply {margin-left:auto}
+#modelStatus {margin-top:6px;color:var(--sub);overflow-wrap:anywhere}
+#modelStatus.warning {color:var(--orca-destructive,#c24d2d)}
+#compose.other #modelTrigger {margin:0;max-width:min(66%,24em)}
+#compose.other .bar:has(#modelTrigger:not([hidden])) #notice {display:none}
+#compose.other #send {margin-left:auto}
 #recipient {display:block;font-weight:550;color:var(--copy)}
 textarea {display:block;width:100%;margin:7px 0;padding:8px 10px;resize:vertical;background:var(--bg);line-height:1.6;min-height:55px}
 #send {padding:5px 15px}

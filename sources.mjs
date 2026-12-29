@@ -20,11 +20,11 @@ function isBoardWorkspace(workspace) {
 }
 
 // No shell, user-provided command names or caller-selected host flags.
-export function cli(host, args) {
+export function cli(host, args, timeout=9000) {
   const flags = host ? ['--environment', host] : []
   return new Promise((resolve, reject) => {
     execFile(binary, [...args, ...flags, '--json'], {
-      timeout: 9000, maxBuffer: 12 * 1024 * 1024
+      timeout, maxBuffer: 12 * 1024 * 1024
     }, (error, out, err) => {
       let reply
       try { reply = JSON.parse(out || err) } catch { /* only return safe diagnostics */ }

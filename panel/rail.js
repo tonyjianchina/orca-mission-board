@@ -21,7 +21,7 @@ export function railControls(request) {
     try {
       const input={action,confirm:true,hash:status.hash}
       if(action==='enable' || action==='enable-auto') input.clearDisabled=true
-      if(action==='enable-auto' || action==='grant') input.generation=status.generation
+      if(action==='enable-auto' || action==='grant' || action==='upgrade') input.generation=status.generation
       status=await request('railChange',input)
       if(action.startsWith('revoke')) $('railResult').hidden=true
       if(status.changed && !status.error) shown=false
@@ -48,6 +48,8 @@ export function railControls(request) {
     const restore=!!s.hash && !pending && (s.active || ['recorded-installed','recorded-legacy','current-candidate','unrecognized-reconstructable'].includes(s.state))
     const enable=s.hash && !s.active && !pending && s.qualified &&
       ['factory','grouped-base','recorded-installed','recorded-legacy','current-candidate'].includes(s.state)
+    const upgrade=s.active && s.hash && s.qualified && !pending && !s.disabled &&
+      s.capabilities?.navigationBridge && s.capabilities.modelBridge===undefined
     const auto=s.scope==='auto-heal-mac'
     const recovering=auto && !s.pausedReason && !s.disabled
     const grant=s.active && !recovering && s.qualified && s.hash && !pending && !s.disabled
@@ -55,11 +57,14 @@ export function railControls(request) {
     const description=labels[state]?tr(...labels[state]):state
     note.textContent=[s.version,s.electron && 'Electron '+s.electron,description,
       s.active?tr('已启用，按窗口连接','Enabled per window'):tr('基础模式','Basic mode'),
+      enable && tr('启用后也可在回复时切换模型。','Enabling also lets you switch models when replying.'),
       s.qualified===false && tr('运行时未准入','Runtime not qualified'),
       s.disabled && tr('恢复已暂停，显式启用会清除暂停标记','Recovery disabled. Enabling clears both stop flags.'),
       auto && (recovering ? tr('本机升级自动恢复已开启','Automatic recovery is on for this Mac')
         : tr('本机升级自动恢复已暂停','Automatic recovery is paused on this Mac')),
       (enable || grant) && tr('自动恢复仅适用于本机通过检查的新版 Orca 1.4.x。','Automatic recovery applies only to compatible newer Orca 1.4.x builds on this Mac.'),
+      upgrade && tr('更新后请重新加载看板窗口，自动恢复设置保持不变。','Reload the board window after updating. Your recovery setting stays the same.'),
+      s.active && s.capabilities?.modelBridge===false && tr('当前构建不支持切换模型','This build does not support model switching.'),
       s.pausedReason,s.stage,s.reason,
       tr('启用会备份并修改 Orca.app 脚本，严格签名校验将失败。卸载前请还原。','Enabling backs up and changes Orca.app. Strict signature verification will fail. Restore before uninstalling.')
     ].filter(Boolean).join(' · ')
@@ -67,9 +72,11 @@ export function railControls(request) {
       : tr('启用精准跳转并在升级后自动恢复','Enable exact navigation and recover after upgrades')
     control('railConfirm',s.active?tr('撤销并还原','Revoke and restore'):primary,
       s.active?'revoke-revert':recovering?'enable':'enable-auto',s.active?restore:enable)
-    control('railOnce',tr('仅启用本构建','Enable for this build only'),'enable',enable && !auto)
+    control('railOnce',upgrade?tr('更新以启用模型切换','Update to enable model switching'):tr('仅启用本构建','Enable for this build only'),
+      upgrade?'upgrade':'enable',upgrade || (enable && !auto))
+    $('railOnce').classList.toggle('primary',!!upgrade)
     $('railConfirm').classList.toggle('primary',!s.active)
-    $('railAuto').classList.toggle('primary',!!grant)
+    $('railAuto').classList.toggle('primary',!!grant && !upgrade)
     control('railRestore',tr('确认还原','Restore original'),'revert',restore&&!s.active)
     control('railAuto',tr('授权本机升级后自动恢复','Allow automatic recovery after upgrades'),'grant',grant)
     control('railRevoke',tr('仅撤销授权','Revoke only'),'revoke',auto||s.active||pending||s.busy)

@@ -108,7 +108,7 @@ class PureFixture(Fixture):
             self.assertFalse(self.ctrl.disabled(True))
 
     def test_registered(self):
-        for prefix in ('4b9fd5f5117b','59d1ecc84679'):
+        for prefix in ('4b9fd5f5117b','59d1ecc84679','104c6294338d'):
             self.assertTrue(any(h.startswith(prefix) for h in LEGACY_RAIL))
         self.assertFalse(any(h.startswith('48754a4bcc5e') for h in LEGACY_RAIL))
 
@@ -116,6 +116,7 @@ class PureFixture(Fixture):
 class Synthetic327(Fixture):
     def test_renamed_graph(self):
         self.assertEqual(self.analyze(self.b),BINDINGS)
+        self.assertNotIn(b'agentSession.',self.data[self.data.rfind(b';const useLocalMissionBoardRail='):])
         self.b.target.write_bytes(self.data)
         graph=self.analyze(self.b,BINDINGS)
         self.assertEqual(len(graph['files']),8)
@@ -152,9 +153,10 @@ class Synthetic327(Fixture):
             self.analyze(self.b)
 
     def test_missing_binding(self):
-        for injected in (b'(planet,travel,ownerKey,null,null,revisions)',b'(planet,freeName,ownerKey,selectChat,null,revisions)',
-                         b'(planet,travel,ownerKey,selectChat,null)'):
-            altered=self.data.replace(b'(planet,travel,ownerKey,selectChat,null,revisions)',injected)
+        args=b'(planet,travel,ownerKey,selectChat,null,revisions,null,null,null)'
+        for injected in (args.replace(b'selectChat',b'null'),args.replace(b'travel',b'freeName'),
+                         args.replace(b'revisions,null',b'revisions,planet'),args[:-6]+b')'):
+            altered=self.data.replace(args,injected)
             self.assertNotEqual(altered,self.data)
             self.b.target.write_bytes(altered)
             with self.assertRaises(ValueError):

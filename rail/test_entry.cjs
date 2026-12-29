@@ -108,7 +108,7 @@ async function test(slots,menu,pluginKey) {
   for (const [before,after] of bindings) {
     if (Object.hasOwn(context,before)) globals[after]=context[before]
   }
-  for (const k of ['workspace','host','tab','focus','frames']) if(args[k]) globals[args[k]]??=nothing
+  for (const k of ['workspace','host','tab','focus','frames','rpc','feed','pane']) if(args[k]) globals[args[k]]??=nothing
   globals[args.store]??=context.K
   const Rail = vm.runInNewContext(hook+'\n'+code,{
     window:context.window,document:{hasFocus:()=>focused},setInterval,clearInterval,...globals

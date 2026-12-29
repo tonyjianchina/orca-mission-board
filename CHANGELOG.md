@@ -1,3 +1,8 @@
+# v1.7.0 (unreleased)
+
+- Choose the original conversation's model and reasoning level in the reply sidebar. Stage or cancel a different agent for the next message. Require a separate confirmation for Bot Home defaults.
+- Reuse the optional exact navigation integration and keep ordinary replies available in basic mode. On the same Orca version, update the integration explicitly from **Shortcut & diagnostics** and reload the window. The update preserves recovery settings and changes the renderer, which invalidates strict application signature verification.
+
 # v1.6.2 (unreleased)
 
 - The primary exact navigation button now enables navigation and automatic recovery on this Mac in one step. Recovery applies to compatible Orca 1.4.x upgrades. The separate one-build option remains available.

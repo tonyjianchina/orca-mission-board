@@ -175,6 +175,25 @@ class CombinedGrant(Fixture):
         fixture(self.app,'1.4.329')
         self.assertFalse(action(self.ctrl,'coordinate')['forward'])
 
+    def test_upgrade_needs_current_consent_and_keeps_its_scope(self):
+        first=self.enable()
+        before=self.ctrl.consent()
+        options=dict(self.options,generation=first['generation'],upgrade=True)
+        def upgraded(b,_):
+            return self.data,dict(bridgeGen=self.gen,capabilities=dict(navigationBridge=True,modelBridge=True))
+        def apply(check=upgraded,**changes):
+            return action(self.ctrl,'enable',first['hash'],dict(options,**changes),check=check)
+        for invalid in [dict(clearDisabled=True),dict(generation=0),dict(confirm=False)]:
+            with self.assertRaises(Incompatible):
+                apply(**invalid)
+        with self.assertRaises(Incompatible):
+            apply(check=self.check)
+        installed=apply()
+        self.assertTrue(installed['capabilities']['modelBridge'])
+        self.assertEqual(self.ctrl.consent(),before)
+        with self.assertRaises(Incompatible):
+            apply()
+
     def test_single_build_remains_single(self):
         installed=action(self.ctrl,'enable',self.b.hash,dict(confirm=True),check=self.check)
         self.assertTrue(installed['active'])

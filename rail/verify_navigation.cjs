@@ -9,8 +9,8 @@ const fixture={open:'./open-existing-structured-session-Fixture.js',reveal:'star
 function sample(b=fixture) {
   const code=fs.readFileSync(path.join(__dirname,'vendor/bridge.js'),'utf8').replace('./__MB_OPEN__.js',b.open)
     .replace('__MB_REVEAL__',b.reveal).replace('__MB_INVENTORY__',b.inventory).replace('GENERATION12','123456789abc')
-  return ';const useLocalMissionBoardRail=((__mbStore,__mbActivateWorktree,__mbTabHost,__mbActivateTab,__mbFocusInput,__mbFrames)=>{'+
-    code+'return useLocalMissionBoardRail})(s,w,h,t,null,f);'
+  return ';const useLocalMissionBoardRail=((__mbStore,__mbActivateWorktree,__mbTabHost,__mbActivateTab,__mbFocusInput,__mbFrames,__mbRpc,__mbFeed,__mbPane)=>{'+
+    code+'return useLocalMissionBoardRail})(s,w,h,t,null,f,null,null,null);'
 }
 function factory(source,b) {
   const start=source.lastIndexOf(';const useLocalMissionBoardRail=')

@@ -24,7 +24,7 @@ class MacClone(unittest.TestCase):
             subprocess.run(['/bin/cp','-cR',APP,app],check=True)
             self.assertNotEqual(app.resolve(),APP)
             lab=Control(app,root/'state',probe=lambda:dict(pluginKey='lab.mission-board',
-                pluginVersion='1.6.2',pluginContentHash='isolated',installedAt=1,machineId='lab',
+                pluginVersion='1.7.0',pluginContentHash='isolated',installedAt=1,machineId='lab',
                 publisher='lab',sourceKind='git',sourceOrigin='repo',policyVersion=1,capabilityHash='test'))
             before=action(lab,'audit')
             self.assertFalse(before['active'])
@@ -34,6 +34,7 @@ class MacClone(unittest.TestCase):
             self.assertEqual(installed['scope'],'auto-heal-mac')
             self.assertFalse(action(lab,'coordinate')['forward'])
             self.assertTrue(installed['active'])
+            self.assertTrue(installed['capabilities']['modelBridge'])
             self.assertEqual(installed['staleAtCommit'],['editor'])
             evidence=json.loads((HERE/'qualified-runtimes.json').read_bytes())
             row=next(r for r in evidence if r['appAsarHash']==source.asar)

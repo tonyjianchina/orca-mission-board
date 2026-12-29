@@ -127,6 +127,12 @@ def action(control,mode,expected=None,options=None,check=preflight,notify=progre
     if mode=='enable':
         require(o.get('confirm') is True,'confirmation required')
     require(b.classify(control.read('ledger'))!='unrecognized-reconstructable','explicit restore required')
+    upgrade=mode=='enable' and o.get('upgrade') is True
+    if upgrade:
+        caps=(control.active(b) or {}).get('capabilities') or {}
+        require(caps.get('navigationBridge') and 'modelBridge' not in caps and
+                type(o.get('generation')) is int and generation==o['generation'] and
+                not o.get('clearDisabled') and not combined,'model upgrade unavailable')
     if mode=='enable' and o.get('clearDisabled') is True:
         with control.lock():
             require(o.get('interactive') is True and o.get('confirm') is True and
@@ -161,6 +167,9 @@ def action(control,mode,expected=None,options=None,check=preflight,notify=progre
         require(qualified(b) and not control.disabled(),'runtime or policy changed')
         if mode=='auto':
             require(control.coordinate(b),'automatic recovery paused')
+        if upgrade:
+            require((meta.get('capabilities') or {}).get('modelBridge') and control.active(b)
+                    and generation==control.consent()['generation'],'model upgrade unavailable')
         i=control.checked_instance() if combined else control.probe()
         # Validate consent before swapping. Publish it only after verification,
         # under the same lock, so failures and concurrent revocation win.

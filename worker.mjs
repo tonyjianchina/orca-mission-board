@@ -3,7 +3,9 @@ import {readBridge,completionState} from './read-state.mjs'
 import {collector} from './sources.mjs'
 import {openTaskFile,taskDescription} from './task-files.mjs'
 import {build,summary,badge,syncReplies} from './model.mjs'
-import {copySessionLink,resolveNavigationTarget,navigate,pairedNavigation,replyHandler,showBoard} from './actions.mjs'
+import {copySessionLink,resolveNavigationTarget,navigate,pairedNavigation,replyHandler,showBoard,conversationLock} from './actions.mjs'
+import {modelBridge} from './model-bridge.mjs'
+import {sessionModels} from './session-model.mjs'
 import {markdownService} from './native/client.mjs'
 import {pluginKey,railController,bridgeStatus,railStatus,botBadgeStatus} from './rail/lifecycle.mjs'
 import {illustrationFor,imageChunk,imageInfo} from './attachments.mjs'
@@ -15,7 +17,6 @@ export async function deactivate() { await resident?.stop() }
 
 export default function activate(orca) {
   const collect = collector(orca)
-  const reply = replyHandler(undefined,orca.storage)
   let probe=0
   const rail = railController(undefined,status=>{
     orca.panels.post('rail-progress',status)
@@ -129,7 +130,38 @@ export default function activate(orca) {
   }
 
   const navigation = pairedNavigation(orca,(id,gen)=>!!gen && rail.windows.usable(id,gen))
-  registerBridgeHello(orca,rail,navigation,()=>board)
+  const bridge=modelBridge(orca,rail,async()=>{
+    await orca.host.call('statusBar.update',bridgeStatus(board.counts,await rail.status(),++probe))
+  })
+  const lock=conversationLock()
+  const models=sessionModels(bridge,lock)
+  const reply=replyHandler(undefined,orca.storage,lock,models.verify)
+  registerBridgeHello(orca,rail,navigation,()=>board,bridge)
+  function modelRequest(name,run) {
+    orca.panels.handle(name,async (input,ctx)=>{
+      try { return await run(find(input),input,ctx.panel) }
+      catch (error) {
+        // Waking a dormant session can publish a newer timestamp. Keep the
+        // strict destination check and offer that revision for explicit review.
+        if (error.code==='stale_chat') void Promise.resolve(refreshing).then(refresh)
+        throw error
+      }
+    })
+  }
+  modelRequest('modelState',models.state)
+  modelRequest('modelCatalog',models.available)
+  modelRequest('modelChoices',models.choices)
+  modelRequest('switchModel',async (task,input,panel)=>{
+    const valid=()=>{
+      const row=find(input)
+      return !board.problems.length && Date.now()-board.at<=90000 && row.canReply &&
+        row.session===task.session && row.at===task.at && row.version===task.version &&
+        row.question?.revision===task.question?.revision
+    }
+    if (!valid()) throw Error('数据不完整，请先刷新')
+    try { return await models.apply(task,input,panel,valid) }
+    finally { orca.panels.post('model-changed',{id:task.id}) }
+  })
   orca.panels.handle('probeBridge',async(_,ctx)=>{
     const result=await rail.windows.update(ctx.panel.id)
     const status=await rail.status()
@@ -173,6 +205,7 @@ export default function activate(orca) {
     snapshot.resident = shortcut.status()
     {
       const ready=rail.windows.usable(ctx.panel.id)
+      snapshot.modelBridge=!!(ready && status.capabilities?.modelBridge)
       snapshot.rows = snapshot.rows.map((row,i)=>{
         const target = resolveNavigationTarget(board.rows[i],null,ready)
         return {...row,jump:!!target,target:target?.kind || null}
@@ -222,11 +255,11 @@ export default function activate(orca) {
   })
   orca.panels.handle('jumpResult',input=>navigation.result(input.ticket))
   orca.panels.handle('mark',mark)
-  orca.panels.handle('reply',async input=>{
+  orca.panels.handle('reply',async (input,ctx)=>{
     if (board.problems.length || Date.now()-board.at>90000) throw new Error('数据不完整，请先刷新')
     const task = find(input)
     try {
-      return await reply(task,input)
+      return await reply(task,input,ctx.panel)
     } finally {
       void reply.receipts(task).then(receipts=>{
         const key = String(input.choice?.index ?? 'manual')
@@ -242,7 +275,7 @@ export default function activate(orca) {
   setInterval(refresh,30000).unref()
 }
 
-export function registerBridgeHello(orca,rail,navigation,getBoard) {
+export function registerBridgeHello(orca,rail,navigation,getBoard,bridge) {
   orca.panels.handle('bridgeHello',async(input,ctx)=>{
     if(!input?.generation) return {}
     const wasReady=rail.windows.usable(ctx.panel.id)
@@ -251,7 +284,8 @@ export function registerBridgeHello(orca,rail,navigation,getBoard) {
     if(!ready || !status.active || input.generation!==status.bridgeGen) return {}
     const board=getBoard()
     if(!wasReady && board) orca.panels.post('updated',{at:board.at},{panel:ctx.panel.id})
-    return {token:navigation.pulse(),readSync:status.capabilities?.readSync}
+    const models=status.capabilities?.modelBridge && bridge?.claim(ctx.panel,input.generation)
+    return {token:navigation.pulse(),readSync:status.capabilities?.readSync,...models?.length && {models}}
   })
 }
 

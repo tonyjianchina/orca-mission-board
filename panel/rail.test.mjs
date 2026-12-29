@@ -60,6 +60,19 @@ test('English UI, one explicit confirmation and optional undo',async t=>{
   display({...once,scope:'auto-heal-mac',active:true,pausedReason:'policy changed'})
   assert.match($('railNote').textContent,/recovery is paused/)
   assert.ok(!$('railAuto').hidden)
+  if ($('railOffer').hidden) $('railToggle').click()
+  const legacy={...once,active:true,capabilities:{navigationBridge:true}}
+  display(legacy)
+  assert.ok(!$('railOnce').hidden && $('railOnce').classList.contains('primary'))
+  assert.match($('railOnce').textContent,/Update to enable model switching/)
+  assert.equal($('railAuto').classList.contains('primary'),false)
+  await $('railOnce').onclick()
+  assert.deepEqual(calls[4],['railChange',{action:'upgrade',confirm:true,hash:'X',generation:2}])
+  for (const patch of [{disabled:true},...([true,false].map(modelBridge=>({
+    capabilities:{navigationBridge:true,modelBridge}})))]) {
+    display({...legacy,...patch})
+    assert.ok($('railOnce').hidden)
+  }
   display({...once,qualified:false})
   assert.ok($('railConfirm').hidden && $('railOnce').hidden && $('railAuto').hidden)
 })

@@ -129,6 +129,27 @@ function discover(base,paths,read,version) {
     const slot=app.body.find(n=>n.source?.value===provider)?.specifiers.find(s=>s.imported.name===name)
     if(slot) result.frames=slot.local.name
   }
+  // Model controls are optional. Both references must already be imported
+  // and used for these exact operations, never inferred from minified names.
+  const bound=(id,file)=>id?.type==='Identifier' &&
+    appLinks.refs.get(id)?.defs[0]?.parent?.source?.value===file
+  const methods=['agentSession.restartResumable','agentSession.sendRecorded']
+  const rpc=appCalls.filter(c=>bound(c.callee,provider) && literal(c.arguments[1])===methods[0])
+  const feeds=appCalls.filter(c=>prop(c.callee)==='get' && prop(c.arguments[0])==='entityId' &&
+    prop(c.callee.object?.callee)==='getSnapshot' && bound(c.callee.object.callee.object?.callee,work))
+  const parsers=providerAst.body.filter(f=>f.type==='FunctionDeclaration' && f.params.length===1 &&
+    calls(f).some(c=>prop(c.callee)==='lastIndexOf' && literal(c.arguments[0])===':') &&
+    calls(f).some(c=>prop(c.callee)==='startsWith'))
+  const exports=new Set(exportsOf(providerAst).filter(x=>parsers.some(f=>f.id.name===x.local.name)).map(x=>x.exported.name))
+  const parser=appCalls.filter(c=>bound(c.callee,provider) && c.arguments.length===1 &&
+    prop(c.arguments[0])==='paneKey' && exports.has(appLinks.refs.get(c.callee).defs[0].node.imported.name))
+  if(parser.length===1 && rpc.length===1 && uses(rpc[0].callee.name,a=>literal(a[1])===methods[1]) &&
+      feeds.length===1 && ['getSessionObservation','getSnapshot','activate'].every(k=>
+        nodes(w,'Property').some(p=>key(p)===k))) {
+    result.pane=parser[0].callee.name
+    result.rpc=rpc[0].callee.name
+    result.feed=feeds[0].callee.object.callee.object.callee.name
+  }
   return result
 }
 function audit(base,candidate,b) {
@@ -139,12 +160,12 @@ function audit(base,candidate,b) {
   assert(!before.top.has('useLocalMissionBoardRail'))
   assert.deepEqual([...after.top.keys()].filter(k=>!before.top.has(k)),['useLocalMissionBoardRail'])
   const call=after.top.get('useLocalMissionBoardRail').defs[0].node.init
-  const params=['__mbStore','__mbActivateWorktree','__mbTabHost','__mbActivateTab','__mbFocusInput','__mbFrames']
+  const params=['__mbStore','__mbActivateWorktree','__mbTabHost','__mbActivateTab','__mbFocusInput','__mbFrames','__mbRpc','__mbFeed','__mbPane']
   assert.deepEqual(call.callee.params.map(n=>n.name),params)
   assert.equal(call.arguments.length,params.length)
   for (const s of after.s.scopes) if(s.block!==call.callee)
     for (const p of params) assert(!s.set.has(p),'shadowed factory parameter')
-  ;[b.store,b.workspace,b.host,b.tab,b.focus,b.frames].forEach((name,i)=>{
+  ;[b.store,b.workspace,b.host,b.tab,b.focus,b.frames,b.rpc,b.feed,b.pane].forEach((name,i)=>{
     const a=call.arguments[i]
     if (!name) return assert.equal(literal(a),null)
     assert.equal(a.name,name,'factory binding')

@@ -1,15 +1,15 @@
 [
   {
     "electronVersion": "45.8.2",
-    "generatorVersion": "1.6.0",
+    "generatorVersion": "1.7.0",
     "orcaVersion": "1.4.326",
     "appAsarHash": "1a9d4658e2ba8db40317c96b1f37415639e3266be4496da7cfe397de327af52d",
     "protocolFetchResult": "pass",
     "reactEntryResult": "pass",
     "navigationResult": "pass",
     "coldStartResult": "pass",
-    "candidateDigest": "104c6294338dcdd469047d95e6e1317709ca621b7ac503d3d66eff389c7b6dd3",
-    "bridgeGen": "a2d4c7c90b99",
+    "candidateDigest": "b76d808e27214c2f47a8f1dadb29475d2ba53223f1022fe053146fca7ff3e49c",
+    "bridgeGen": "7dbc9b4c0e96",
     "testedAt": "2026-12-29",
     "evidence": "evidence/1.4.326.txt"
   }
