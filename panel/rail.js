@@ -8,7 +8,6 @@ export function railControls(request) {
   const note = $('railNote')
   let busy = false
   let shown = false
-  let initialized = false
   let status
   function display() {
     toggle.hidden = !status?.hash
@@ -26,10 +25,9 @@ export function railControls(request) {
     confirm.disabled = busy
   }
   toggle.onclick = ()=>{ shown = !shown; display() }
-  $('railClose').onclick = async ()=>{
+  $('railClose').onclick = ()=>{
     shown = false
     display()
-    try { await request('dismissRail') } catch { /* Dismiss for this view only. */ }
   }
   confirm.onclick = async ()=>{
     if (busy || !status?.hash || box.hidden) return
@@ -40,7 +38,6 @@ export function railControls(request) {
     try {
       status = await request('railChange',input)
       shown = false
-      if (!status.active) await request('dismissRail').catch(()=>{})
       $('railResult').textContent = english?'Applies next time the window loads':'下次打开窗口生效'
       $('railResult').hidden = false
     } catch {
@@ -50,13 +47,9 @@ export function railControls(request) {
     } finally { busy = false }
     display()
   }
-  return (next,dismissed)=>{
+  return next=>{
     if (busy) return
     status = next
-    if (!initialized && next?.hash) {
-      initialized = true
-      shown = !next.active && !dismissed && !next.changed
-    }
     display()
   }
 }

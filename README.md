@@ -25,7 +25,17 @@ Archived bot and project results load the last assistant message from the origin
 
 Normal use needs no terminal commands, package downloads or edits to Orca.app. The plugin runs as a **trusted worker** with your account’s access. It calls the bundled Orca CLI and host API to read workspaces, agents and bot items on local and paired hosts. A reply goes to the selected session through Orca. Opening the full board creates a dedicated editor file and hides that folder from the project list. Read markers, unread summaries, delivery receipts and layout preferences use plugin storage. There is no analytics service.
 
-**Optional activity bar shortcut.** On a recognized build with Python 3.9+ and Node.js available, the board offers one confirmation. You can dismiss it permanently and reopen it from **Activity bar** in the footer. Enabling backs up and modifies a renderer script in Orca.app. This may affect signature checks. Changes take effect the next time the window loads. Use **Activity bar → Restore original** before uninstalling. Backups live in `~/Library/Application Support/orca/mission-board/rail-backups/`. An app update does not grant permission to patch the next build.
+## Keep the button on the left
+
+Open Mission Board and choose **Keep icon on left → Turn on** in the footer. A macOS button appears in the free space just below **Customize**. The red badge shows items needing attention. Click to open the full editor. The preference follows the same plugin installation across app updates. If a legacy button is already visible, the new one stays out of the way.
+
+- **Requirements** — The plugin compiles the bundled Objective-C source locally using Xcode Command Line Tools. The helper needs macOS Accessibility access to locate the toolbar. This system permission may apply to Orca itself or to the helper. Only grant it to an app you trust. After a signature change, check **System Settings → Privacy & Security → Accessibility**, then retry.
+- **Visibility** — The button occupies a verified empty slot on the active main window. It hides when the App Rail is collapsed, a menu covers the slot or there is too little room. Check the footer for details. This independent button does not take screenshots, simulate clicks, edit Orca.app or add a login item. Orca's Customize menu cannot reorder it. The bottom-left counts remain available.
+- **Removal** — Choose **Left icon → Turn off** to stop the helper and remove the current cached executable. Disabling or uninstalling the plugin stops the process. After uninstalling directly, you may remove the corresponding plugin directory under `~/Library/Application Support/orca/mission-board/resident/` with Orca closed. Manage system permissions separately.
+
+## Legacy integration
+
+The optional legacy shortcut requires Python 3.9+ and Node.js. Enabling it backs up and changes a renderer script in Orca.app, which may affect signature checks. Changes take effect the next time the window loads. Use **Legacy integration → Restore original** before uninstalling. Backups live in `~/Library/Application Support/orca/mission-board/rail-backups/`. An app update does not grant permission to patch the next build. The independent button works without this integration.
 
 The shortcut recognizes specific 1.4.323, 1.4.324 and 1.4.326 builds. On verified 1.4.324 and 1.4.326 builds, enable the shortcut and reload the window to open local or paired chats directly in the originating window. Orca can restore a closed tab from the original host’s history. Native read synchronization is specific to 1.4.324. Version 1.4.326 uses board-local read state. Existing shortcuts are detected without rewriting them. The plugin does not install a login item or the separate bot badge modification.
 

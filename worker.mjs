@@ -7,12 +7,19 @@ import {copySessionLink,standardTarget,navigate,pairedNavigation,replyHandler,sh
 import {markdownService} from './native/client.mjs'
 import {pluginKey,railController,railStatus,botBadgeStatus} from './rail/lifecycle.mjs'
 import {illustrationFor,imageChunk,imageInfo} from './attachments.mjs'
+import {createResident} from './rail/resident.mjs'
+import {nativeResident} from './rail/resident-host.mjs'
+
+let resident
+export async function deactivate() { await resident?.stop() }
 
 export default function activate(orca) {
   const collect = collector(orca)
   const reply = replyHandler(undefined,orca.storage)
   const rail = railController()
-  orca.panels.handle('dismissRail',()=>orca.storage.set('railDismissed',true))
+  const shortcut = resident = createResident({...nativeResident(orca.storage),
+    notify:status=>orca.panels.post('resident',status)})
+  orca.panels.handle('residentChange',input=>shortcut.change(input))
   orca.panels.handle('railChange',async input=>{
     const status = await rail.change(input)
     void refresh()
@@ -39,6 +46,7 @@ export default function activate(orca) {
   }
 
   async function countsFor(next) {
+    shortcut.update(next.counts,english)
     const status = await rail.status()
     // Existing rail adapters recognize the original count and tooltip format.
     return railStatus(badge(next,english && !status.active),status)
@@ -142,11 +150,11 @@ export default function activate(orca) {
       if (board) await orca.host.call('statusBar.update',await countsFor(board)).catch(()=>{})
     }
     if (!board || (input?.refresh && Date.now()-board.at > 2000)) await refresh()
-    const [status,dismissed] = await Promise.all([rail.status(),orca.storage.get('railDismissed')])
+    const status = await rail.status()
     // Keep the summary and its navigation targets on the same refresh.
     const {log,...snapshot} = summary(board,state?.seen || {})
     snapshot.rail = status
-    snapshot.railDismissed = !!dismissed
+    snapshot.resident = shortcut.status()
     if (!bridgeReady(snapshot.rail)) {
       snapshot.rows = snapshot.rows.map((row,i)=>{
         const target = standardTarget(board.rows[i].jump)
@@ -188,7 +196,7 @@ export default function activate(orca) {
     }
     if (!bridgeReady(await rail.status())) {
       if (fromLink && dest?.kind!=='chat') {
-        throw new Error('请启用看板左侧入口并重新加载 Orca 窗口，再打开原对话链接')
+        throw new Error('打开原对话链接需要旧版增强，启用后请重新加载 Orca 窗口')
       }
       return navigate(orca,{...task,jump:standardTarget(dest)},null)
     }

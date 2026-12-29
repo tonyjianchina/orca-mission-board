@@ -1,3 +1,9 @@
+# v1.5.2
+
+- Keep an optional macOS button just below Customize on the active App Rail across Orca upgrades. Reuse the existing board command and review count without changing the host application.
+- Check the slot, permissions and owning Orca process before use. Hide the button when the rail is unavailable, the position is occupied or a legacy shortcut already exists.
+- Move the older build-specific integration behind an explicit footer control.
+
 # v1.5.1
 
 - Open local and paired project or Bot chats in the originating Orca 1.4.326 window with the optional activity bar shortcut. Verify the host and active tab after switching. Preserve 1.4.324 native read synchronization.

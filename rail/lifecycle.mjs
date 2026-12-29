@@ -50,6 +50,9 @@ export async function findPython(probe = probePython, path = process.env.PATH ||
 
 async function runRail(mode,expected) {
   if (!pluginKey || installationKey(root)!==pluginKey) throw Error('inactive')
+  // restore.py explicitly targets /Applications/Orca.app. A second copy of
+  // Orca must neither inspect that installation as its own nor change it.
+  if (!realpathSync(process.execPath).startsWith('/Applications/Orca.app/Contents/')) throw Error('different_host')
   const python = await findPython(async file=>{
     // Apple's developer tools shim may prompt for an install on a clean Mac.
     if (file==='/usr/bin/python3') await run('/usr/bin/xcode-select',['-p'])
