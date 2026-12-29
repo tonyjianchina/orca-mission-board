@@ -20,7 +20,15 @@ jobs:
       - name: Run tests and package tracked files
         working-directory: plugin
         run: |
+          set -euo pipefail
           node --test
+          node rail/test_navigation.cjs | tee ../navigation.log
+          grep -Eq 'passed [1-9][0-9]* cases' ../navigation.log
+          python3 -B -m unittest discover -s rail -p 'test_*.py' -v 2>&1 | tee ../python.log
+          for group in PureFixture Synthetic327 C1 C2; do
+            grep -Eq "[.]$group([.)]).*ok$" ../python.log
+          done
+          bash rail/check-archive.sh
           version="v$(node -p 'require("./orca-plugin.json").version')"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "$version"; fi
           git archive --format=zip --prefix="mission-board-$version/" -o "../mission-board-$version.zip" HEAD

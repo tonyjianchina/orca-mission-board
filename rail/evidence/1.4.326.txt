@@ -1,0 +1,20 @@
+2026-12-29 · Isolated Orca 1.4.326 · Electron 45.8.2 · generator 1.6.0
+python3 -B rail/test_loader.py
+Tier A 172 modules 608 edges 64 global names
+test_loader.cjs {"electron":"45.8.2","name":"App-DM-Zh-lH.js","disk":1359402,"asarStat":1359402,"asarFs":1359402,"urlBytes":1359402,"sha256":"8e8aec4e01ec6891c0e499c2b9581a2b45260534d56f0b9269fea89d0bae7d47","diskPrefix":true,"end":"     /*mission-board:end*/"}
+initial Electron file protocol modules: 172
+{"electron":"45.8.2","name":"App-DM-Zh-lH.js","disk":1359402,"asarStat":1359402,"asarFs":1359402,"urlBytes":1359402,"sha256":"8e8aec4e01ec6891c0e499c2b9581a2b45260534d56f0b9269fea89d0bae7d47","diskPrefix":true,"end":"     /*mission-board:end*/"}
+repeat Electron file protocol modules: 172
+test_entry.cjs Verified dependency paths: 1648
+more placement, counts, command, fallback and cleanup passed
+customize placement, counts, command, fallback and cleanup passed
+more placement, counts, command, fallback and cleanup passed
+customize placement, counts, command, fallback and cleanup passed
+Navigation passed 29 cases, 98 assertions
+test_cold_start.cjs Hidden window created
+Ready to paint
+Orca entry loaded true
+Nonblank renderer frame
+Bridge mounted 45b13141c6b5
+COLD_START_PASS 45b13141c6b5
+The matching Electron test host loaded the cloned Orca main and renderer with a hidden, non-focusable window and disposable E2E home. Main-process warnings included a missing keyboard helper and bundled plugin catalog in development mode. No uncaught renderer error was observed.

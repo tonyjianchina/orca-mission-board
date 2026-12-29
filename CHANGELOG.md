@@ -1,3 +1,11 @@
+# v1.6.0
+
+- Keep basic navigation and chat link copying available without extra permissions. Check exact navigation per window and report remote confirmation separately.
+- Discover renderer bindings and verify both module graphs on an isolated signed copy. Require four release checks for each Electron and generator pair.
+- Separate a single installation from opt-in automatic recovery. Preserve revocation across restarts and keep a read-only backup for each transaction.
+- Add bilingual diagnostics and offline recovery. Changing the renderer breaks strict signature verification. Run `python3 -IB rail/restore.py revoke-revert` from the plugin directory before uninstalling.
+- Retire the legacy startup writer. Keep native reads optional on 1.4.324 and use the built-in Markdown renderer when local resources are unavailable.
+
 # v1.5.1
 
 - Open local and paired project or Bot chats in the originating Orca 1.4.326 window with the optional activity bar shortcut. Verify the host and active tab after switching. Preserve 1.4.324 native read synchronization.

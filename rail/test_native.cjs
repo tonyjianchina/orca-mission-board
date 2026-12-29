@@ -30,11 +30,8 @@ const native = [
   '({marks:vhr, reads:XIn})'
 ].join('\n')
 const {marks,reads} = vm.runInNewContext(native)
-const entry = process.env.BOARD_TEST_DIR
-  ? fs.readFileSync(path.join(assets,'App-B2mvEcb7.js'),'utf8').split('async function syncBoardReads(').pop()
-  : fs.readFileSync(path.join(__dirname,'native.js'),'utf8').split('async function syncBoardReads(').pop()
-const bridgeSource = 'async function syncBoardReads('+entry.split('/*mission-board:end*/')[0]
-const sync = vm.runInNewContext(bridgeSource+'\nsyncBoardReads',{document:{hasFocus:()=>true}})
+const bridgeSource = fs.readFileSync(path.join(__dirname,'native.js'),'utf8')
+const sync = vm.runInNewContext(bridgeSource+'\nsyncBoardReads',{generation:'test',document:{hasFocus:()=>true}})
 function createStore(agents,pluginKey) {
   let state
   const set = fn => { state={...state,...fn(state)} }
@@ -48,10 +45,10 @@ function createStore(agents,pluginKey) {
 
 module.exports = {createStore}
 
-const testNavigation = require('./test_navigation.cjs')
+
 
 async function run(pluginKey) {
-  await testNavigation(pluginKey,bridgeSource)
+
   const {readBridge} = await import('../read-state.mjs')
   const bridge = readBridge()
   const rows = ['a','b','c'].map(id=>({id,lane:'done',at:101,

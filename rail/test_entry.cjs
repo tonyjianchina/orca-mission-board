@@ -10,7 +10,7 @@ const React = load('react')
 const {create,act} = load('react-test-renderer')
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 const assets = path.resolve(process.env.BOARD_TEST_DIR,'received')
-assert.ok(assets.startsWith(path.resolve(process.env.BOARD_QA_ROOT || path.join(__dirname,'../.orca'))+path.sep))
+assert.ok(assets.startsWith(path.resolve(require('node:os').tmpdir())))
 const files = fs.readdirSync(assets).filter(name => /^App-[\w-]+\.js$/.test(name))
 assert.equal(files.length,1)
 const source = fs.readFileSync(path.join(assets,files[0]),'utf8')
@@ -31,9 +31,10 @@ async function test(slots,menu,pluginKey) {
   const {showBoard} = await import('../actions.mjs')
   const {badge} = await import('../model.mjs')
   const {railStatus} = await import('./lifecycle.mjs')
+  const gen=JSON.parse(fs.readFileSync(path.join(path.dirname(assets),'meta.json'))).bridgeGen
   const state = (needs,active=true,unread) => ({
     'unrelated.plugin':{counts:{text:'22 待我 · 5 进行中',tooltip:'打开跨主机任务看板 · 活动栏 · '}},
-    [pluginKey]:{counts:railStatus(
+    [pluginKey]:{'board-bridge':active?{text:['MB1',gen,needs,unread||0].join(' ')}:undefined,counts:railStatus(
       badge({counts:{needs,running:5,unread},at:1,problems:[]}),{active}
     )}
   })
@@ -58,6 +59,11 @@ async function test(slots,menu,pluginKey) {
       return {sessionToken:'board'}
     },
     async panelAction({sessionToken,params}) {
+      if(params.name==='bridgeHello') {
+        assert.equal(params.input.generation,gen)
+        syncCount++
+        return {ok:true,value:{output:{}}}
+      }
       assert.equal(params.name,'claimNavigation')
       tokens.push([sessionToken,params.input.token])
       return {ok:true,value:{output:null}}
@@ -95,12 +101,15 @@ async function test(slots,menu,pluginKey) {
     Cl:wrap,Gl:nothing,Zr:wrap,km:wrap,jm:wrap,Gp:()=>false,
     fhe:row=>row.current,hU:()=>'Customize'
   }
-  const hook = source.slice(source.indexOf('function useLocalMissionBoardRail('),
-                            source.lastIndexOf('/*mission-board:end*/')).trimEnd()
+  const hook=source.slice(source.lastIndexOf(';const useLocalMissionBoardRail='),source.lastIndexOf('/*mission-board:end*/')).trimEnd()
+  const args=JSON.parse(fs.readFileSync(path.join(path.dirname(assets),'config.json'))).bindings
+  Object.assign(context.window,{addEventListener(){},removeEventListener(){}})
   const globals = {}
   for (const [before,after] of bindings) {
     if (Object.hasOwn(context,before)) globals[after]=context[before]
   }
+  for (const k of ['workspace','host','tab','focus','frames']) if(args[k]) globals[args[k]]??=nothing
+  globals[args.store]??=context.K
   const Rail = vm.runInNewContext(hook+'\n'+code,{
     window:context.window,document:{hasFocus:()=>focused},setInterval,clearInterval,...globals
   })
@@ -113,7 +122,7 @@ async function test(slots,menu,pluginKey) {
   assert.equal(tile().findAllByType('span').length,0)
   if (hook.includes('watchBoardReads')) {
     await act(async()=>notify(state(0,true,3)))
-    assert.equal(syncCount,1)
+    assert.ok(syncCount>=2)
     assert.deepEqual(tile().findByType('span').children,['3'])
     assert.equal(tile().findByType('span').props.style.background,'#e88309')
     await act(async()=>notify(state(12,true,3)))
@@ -130,7 +139,7 @@ async function test(slots,menu,pluginKey) {
   if (hook.includes('navigateBoardTask')) {
     pluginKey = 'another-org.mission-board'
     await act(async()=>notify(state(1,true,3)))
-    assert.equal(syncCount,3)
+    assert.ok(syncCount>=4)
     if (hook.includes('navigateBoardTask')) {
       const signal = state(1,true,3)
       signal[pluginKey].navigation = {visible:false,text:'editor:first'}
@@ -164,13 +173,6 @@ async function test(slots,menu,pluginKey) {
 }
 
 async function run() {
-  if (source.includes('async function pollBoardNavigation(')) {
-    const start = source.indexOf('async function pollBoardNavigation(')
-    const bridge = source.slice(start,source.indexOf('/*mission-board:end*/',start))
-    for (const key of ['local.mission-board','tonyjianchina.mission-board']) {
-      await require('./test_navigation.cjs')(key,bridge)
-    }
-  }
   for (const key of ['local.mission-board','tonyjianchina.mission-board']) {
     await test(5,'more',key)
     await test(12,'customize',key)

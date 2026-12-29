@@ -11,7 +11,7 @@ const {create,act} = load('react-test-renderer')
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 const dir = path.resolve(process.env.BOARD_TEST_DIR,'received')
-assert.ok(dir.startsWith(path.resolve(process.env.BOARD_QA_ROOT || path.join(__dirname,'../.orca'))+path.sep))
+assert.ok(dir.startsWith(path.resolve(require('node:os').tmpdir())))
 const source = name => fs.readFileSync(path.join(dir,name),'utf8')
 const is324 = fs.existsSync(path.join(dir,'I18nProvider-BPrCT72Y.js'))
 const providers = source(is324 ? 'I18nProvider-BPrCT72Y.js' : 'I18nProvider-BXDZ2Rq6.js')

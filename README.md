@@ -25,9 +25,25 @@ Archived bot and project results load the last assistant message from the origin
 
 Normal use needs no terminal commands, package downloads or edits to Orca.app. The plugin runs as a **trusted worker** with your account’s access. It calls the bundled Orca CLI and host API to read workspaces, agents and bot items on local and paired hosts. A reply goes to the selected session through Orca. Opening the full board creates a dedicated editor file and hides that folder from the project list. Read markers, unread summaries, delivery receipts and layout preferences use plugin storage. There is no analytics service.
 
-**Optional activity bar shortcut.** On a recognized build with Python 3.9+ and Node.js available, the board offers one confirmation. You can dismiss it permanently and reopen it from **Activity bar** in the footer. Enabling backs up and modifies a renderer script in Orca.app. This may affect signature checks. Changes take effect the next time the window loads. Use **Activity bar → Restore original** before uninstalling. Backups live in `~/Library/Application Support/orca/mission-board/rail-backups/`. An app update does not grant permission to patch the next build.
+### Optional activity bar and exact chat navigation
 
-The shortcut recognizes specific 1.4.323, 1.4.324 and 1.4.326 builds. On verified 1.4.324 and 1.4.326 builds, enable the shortcut and reload the window to open local or paired chats directly in the originating window. Orca can restore a closed tab from the original host’s history. Native read synchronization is specific to 1.4.324. Version 1.4.326 uses board-local read state. Existing shortcuts are detected without rewriting them. The plugin does not install a login item or the separate bot badge modification.
+Basic mode works on Orca 1.4.323 and later. It can request a Bot chat or open the owning workspace. On a paired Mac, a CLI request only confirms dispatch. Copying links works independently. Reopening a link without a card requires exact navigation.
+
+In **Shortcut & diagnostics**, choose **Enable for this build** to authorize one installation. **Allow automatic recovery after upgrades** is a separate, optional grant on this Mac. It only applies to strictly newer Orca 1.4.x releases with a qualified Electron and generator pair, matching plugin identity and permissions, and all profiles enabled. Reinstalls, downgrades or uncertain continuity pause automatic recovery. Same-version replacements and external removal require explicit action. Orca 1.5.x, 2.x and unqualified runtimes stay in basic mode. This release installs no login item or additional Bot badge patch.
+
+**Changing the renderer makes strict application signature verification fail.** Python 3.9+ verifies a temporary factory copy first. Control records and read-only backups live under `~/Library/Application Support/orca/mission-board/rail-state/`. Use **Revoke and restore** before uninstalling. Revocation survives a failed restore. A recognized grouping preference or independent badge modification is preserved and may still affect signature checks.
+
+Exact navigation requires a fresh handshake in the originating window. Local success without a new matching remote receipt is reported as local only. A reload reminder appears once for a known stale window. Native read sync requires the optional 1.4.324 bindings. Other builds use board-local reads.
+
+From the extracted plugin directory, inspect the state, resume an interrupted transaction if present, or explicitly revoke and restore offline.
+
+```sh
+python3 -IB rail/restore.py audit
+python3 -IB rail/restore.py recover
+python3 -IB rail/restore.py revoke-revert
+```
+
+Use `revoke` to stop access without changing the application or `revert` for an independent restore. In `conflict-manual-recovery`, preserve the control directory and displaced files. Automatic writes stop. An unknown reconstructable patch only allows explicit restore. A corrupted script cannot be restored automatically.
 
 ## Copy and open a chat link
 
@@ -49,6 +65,8 @@ npm ci --prefix "$qa" --ignore-scripts --no-audit --no-fund
 orca plugin check . --json
 ```
 
-On a supported Mac, run `python3 -B rail/test_restore.py` to test isolated copies. Do not distribute local builds of Orca's native components. See [release notes](CHANGELOG.md) for compatibility.
+Run `node rail/test_navigation.cjs`, `python3 -B -m unittest discover -s rail -p 'test_*.py' -v` and `bash rail/check-archive.sh`. Rebuild the vendored analyzer and templates using `node rail/build-analyzer.cjs` and `node rail/build-bridge.cjs` with the pinned native lockfile dependencies on Node's search path. See [third-party notices](rail/vendor/THIRD_PARTY_NOTICES.txt).
+
+On macOS, `BOARD_RUN_ISOLATED_INTEGRATION=1` opts into the matching release clone test. For the release lab, point `BOARD_QA_ROOT` at the React test tools, `BOARD_ELECTRON` at the matching standalone Electron executable and `BOARD_EXPECTED_ELECTRON` at the framework version. Run `python3 -B rail/test_loader.py`. The isolated runner alone accepts `BOARD_ALLOW_UNQUALIFIED_TEST=1` for initial evidence collection. All four checks must pass before adding the pair to [qualified runtimes](rail/qualified-runtimes.json). Do not distribute local builds of Orca's native components. See [release notes](CHANGELOG.md) for compatibility.
 
 [MIT](LICENSE) for Mission Board. Bundled [markdown-it](https://github.com/markdown-it/markdown-it) and [DOMPurify](https://github.com/cure53/DOMPurify) retain their respective licenses.
