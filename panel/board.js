@@ -4,6 +4,7 @@ import {residentControls} from './resident.js'
 import {initial,select,short,lanes,fullyReplied,unansweredChoices,directoryFor} from './filter.js'
 import {$,active,button,el} from './dom.js'
 import {navigation} from './navigation.js'
+import {observeVisibility} from './visibility.js'
 import {setupSidebars} from './sidebar.js'
 import {handleLinks,linkedText,webAddress} from './rich-text.js'
 import {clearImages,displayImages,previewImages} from './images.js'
@@ -272,7 +273,7 @@ function render() {
   if (state.host!=='all' && !hosts.has(state.host)) state.host='all'
   const scope = directoryFor(board,state)
   if (state.owner && !scope.owners.has(state.owner)) state.owner = null
-  const {groups,counts,quiet,unread} = select(board,state,reading)
+  const {groups,counts,quiet,unread} = select(board,state,reading,scope.owners)
   controls({...counts,unread:unread.length})
   nav.render(state,scope)
   const focused = document.activeElement
@@ -839,7 +840,8 @@ async function probeBridge() {
 void probeBridge()
 setInterval(probeBridge,5000)
 api.plugin.on('rail-progress',displayRail)
-api.plugin.on('updated',()=>fetchBoard())
+const visible = observeVisibility(request,()=>fetchBoard())
+api.plugin.on('updated',()=>visible() && fetchBoard())
 api.plugin.on('reply-state',data=>{
   if (!detail || selected.id!==data.id || selected.at!==data.at || detail.revision!==data.revision) return
   if (data.receipts) Object.assign(detail.receipts,data.receipts)
@@ -847,6 +849,7 @@ api.plugin.on('reply-state',data=>{
   syncDetail()
 })
 setInterval(()=>{
+  if (!visible()) return
   health()
   syncDetail()
   if (!board || Date.now()-board.at>60000) void fetchBoard()

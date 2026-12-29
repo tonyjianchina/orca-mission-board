@@ -139,7 +139,7 @@ function hostRows(source, now, retained) {
     const folder = rows.find(s=>s.id.startsWith('folder:') && s.name===owner)
     const question = questionDetails(item)
     const task = {
-      id:host.id + '/item/' + item.uid, host:host.id, lane, at, owner, source:'bot',
+      id:host.id + '/item/' + item.uid, host:host.id, lane, at, owner, source:'bot', botId:item.owner.botId,
       ...itemText(item,lane,owner), number:item.number,
       version:item.version, uid:item.uid, closedAt:item.closedAt, session, canReply:Boolean(session),
       jump:itemJump(item.owner.botId,session,folder),
@@ -216,7 +216,7 @@ function hostRows(source, now, retained) {
     }
     result.push({
       id:host.id + '/agent/' + key, host:host.id, lane, at:a.updatedAt, native, ...text,
-      owner, source:isBot ? 'bot':'project',
+      owner, source:isBot ? 'bot':'project', botId:isBot ? botIds.get(a.workspace) : null,
       session, jump, canReply:Boolean(session && a.kind === 'chat'),
       hint:lane === 'needs' ? '待确认' : a.agent, workspace:a.workspace,
       agent:a.agent, detail:a.lastAssistantMessage || ''
@@ -278,7 +278,10 @@ export function build({data,problems}, now = Date.now(), retained = {}) {
   const feedFor = host => feeds.find(feed=>feed.host.id===host)
   for (const old of Object.values(retained)) {
     if (old.lane==='done' && !ids.has(old.id) && hosts.some(h=>h.id===old.host)) {
-      rows.push({...old, archived:true, jump:archivedJump(old, feedFor(old.host))})
+      const feed = feedFor(old.host)
+      const candidates = old.source==='bot' && !old.botId ? feed.bots.filter(b=>b.name===old.owner) : []
+      const botId = old.botId || (candidates.length===1 ? candidates[0].id : null)
+      rows.push({...old, botId, archived:true, jump:archivedJump(old,feed)})
     }
   }
   rows.sort(compareRows)
@@ -317,6 +320,7 @@ export async function syncReplies(board,readReceipts) {
 export function summary(board, read) {
   return {...board, rows:board.rows.map(row=>({
     id:row.id,host:row.host,lane:row.lane,source:row.source,owner:row.owner,agent:row.agent || '',
+    botId:row.botId || null,
     title:row.title,context:row.context || '',note:row.note || '',
     at:row.at ?? null,hint:row.hint || '',number:row.number || null,
     replied:!!row.replied,awaitingAnswer:!!row.awaitingAnswer && !row.agentNeedsAction,

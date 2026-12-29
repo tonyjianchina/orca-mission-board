@@ -12,7 +12,7 @@ Use Orca 1.4.323 or later in `/Applications/Orca.app` on macOS. In **Settings �
 
 Click the counts at the bottom left or run **Open Mission Board**. The board follows Orca’s interface language, using Chinese for Chinese locales and English otherwise. The editor file retains its Chinese name to preserve existing workspaces.
 
-- **Groups** organizes work by host, bot and project. Press ⌘K to search, then use [ and ] to move between groups.
+- **Groups** shows bots with board entries in their Orca folders and pinned order within each host. Press ⌘K to search by folder, bot or project, then use [ and ] to move between groups.
 - **Needs review** brings requests to the top. A single-choice answer can send immediately. Use Submit for multi-select questions and Enter to send text.
 - **Unread** filters completed tasks. Opening a result marks it read. Use the arrow keys to continue reading and Esc to go back.
 - **Open** takes you to the bot chat or project workspace when available. A paired host may open its own window.
@@ -22,6 +22,10 @@ Click the counts at the bottom left or run **Open Mission Board**. The board fol
 Archived bot and project results load the last assistant message from the original host and session. If unavailable, the board shows the saved summary or a retry notice.
 
 ## What installation changes
+
+The board reads sidebar preferences from the active local Orca profile and the folder and pin entries in Orca's local storage. It falls back to the regular directory when these are unavailable.
+
+Agent status notifications (`agent:read`) and workspace changes trigger a refresh. The board combines bursts of events. With a visible panel or editor, it normally checks agents four seconds after collection ends, reusing bot items and assignments for up to 12 seconds on routine polls. Events, replies and manual refreshes bypass this cache. Hidden boards poll every 60 seconds. Slow or failed reads increase the interval.
 
 Normal use needs no terminal commands, package downloads or edits to Orca.app. The plugin runs as a **trusted worker** with your account’s access. It calls the bundled Orca CLI and host API to read workspaces, agents and bot items on local and paired hosts. A reply goes to the selected session through Orca. Opening the full board creates a dedicated editor file and hides that folder from the project list. Read markers, unread summaries, delivery receipts and layout preferences use plugin storage. There is no analytics service.
 

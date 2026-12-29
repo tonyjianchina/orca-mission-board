@@ -6,7 +6,7 @@ import {JSDOM} from 'jsdom'
 import {summary} from '../model.mjs'
 
 test('详情过期后仍按最新目标跳转，旧回复和关联任务保持锁定',async t=>{
-  const {window} = new JSDOM(readFileSync(new URL('./index.html',import.meta.url),'utf8'))
+  const {window} = new JSDOM(readFileSync(new URL('./index.html',import.meta.url),'utf8'),{pretendToBeVisual:true})
   const {document,Option} = window
   const matchMedia = ()=>({matches:false,addEventListener(){}})
   class ResizeObserver { observe() {} }
@@ -25,9 +25,11 @@ test('详情过期后仍按最新目标跳转，旧回复和关联任务保持�
   const events = new Map()
   const jumps = []
   const copies = []
+  const visibility = []
   window.orca = {plugin:{
     on:(name,fn)=>events.set(name,fn),
     async request(name,input) {
+      if (name==='visibility') visibility.push(input)
       if (name==='snapshot') return summary({hosts:[host],rows:[row],at:Date.now(),problems:[]},{[row.id]:row.at})
       if (name==='detail') return detail
       if (name==='copySession') { copies.push(input.link); return true }
@@ -35,6 +37,12 @@ test('详情过期后仍按最新目标跳转，旧回复和关联任务保持�
     }
   }}
   await import('./board.js')
+  assert.deepEqual(visibility,[true])
+  window.dispatchEvent(new window.Event('pagehide'))
+  assert.equal(await events.get('updated')(),false)
+  window.dispatchEvent(new window.Event('pageshow'))
+  assert.deepEqual(visibility,[true,false,true])
+  await delay(0)
   const $ = id=>document.getElementById(id)
   // Opening a detail waits on a dynamic module import, not just the next tick.
   async function openCard() {

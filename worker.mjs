@@ -1,6 +1,8 @@
 import {linkTarget} from './panel/session-link.js'
 import {readBridge,completionState} from './read-state.mjs'
 import {collector} from './sources.mjs'
+import {createRefreshScheduler} from './refresh-scheduler.mjs'
+import {readBotSidebar} from './bot-sidebar.mjs'
 import {openTaskFile,taskDescription} from './task-files.mjs'
 import {build,summary,badge,syncReplies} from './model.mjs'
 import {copySessionLink,resolveNavigationTarget,navigate,pairedNavigation,replyHandler,showBoard} from './actions.mjs'
@@ -10,11 +12,17 @@ import {illustrationFor,imageChunk,imageInfo} from './attachments.mjs'
 import {createResident} from './rail/resident.mjs'
 import {nativeResident} from './rail/resident-host.mjs'
 
-let resident
-export async function deactivate() { await resident?.stop() }
+let resident, scheduler
+export async function deactivate() {
+  scheduler?.dispose()
+  await resident?.stop()
+}
 
 export default function activate(orca) {
   const collect = collector(orca)
+  let workspaceChanged = false
+  const schedule = scheduler = createRefreshScheduler(refreshBoard)
+  const refresh = () => schedule.refresh()
   const reply = replyHandler(undefined,orca.storage)
   let probe=0
   const rail = railController(undefined,status=>{
@@ -33,7 +41,6 @@ export default function activate(orca) {
   const markdown = pluginKey ? markdownService() : null
   orca.panels.handle('markdown',input=>markdown?.request(input) ?? null)
   let board
-  let refreshing
   let english = false
   const native = readBridge()
   let state
@@ -82,8 +89,15 @@ export default function activate(orca) {
     catch { console.warn('Bot 角标同步失败') }
   }
 
-  async function update() {
-    const [feed] = await Promise.all([collect(),loadState()])
+  async function update(reason) {
+    const quick = reason==='timer' && !board?.problems.length
+    const reloadDirectory = workspaceChanged || !!board?.problems.length
+    workspaceChanged = false
+    const [feed] = await Promise.all([collect({quick,reloadDirectory}),loadState()])
+    const sidebar = await readBotSidebar(feed.data)
+    for (const {host} of feed.data) {
+      if (sidebar[host.id]?.length) host.sidebar = sidebar[host.id]
+    }
     await serialize(async ()=>{
       const next = build(feed,Date.now(),state.inbox)
       await syncReplies(next,reply.receipts)
@@ -96,16 +110,19 @@ export default function activate(orca) {
     })
   }
 
-  function refresh() {
-    if (!refreshing) refreshing = update().catch(async error => {
+  async function refreshBoard(reason) {
+    try {
+      await update(reason)
+      return !board.problems.length
+    } catch (error) {
       console.warn('看板同步失败', error.code || error.name)
       if (!board) board = build({data:[],problems:[]})
       board.problems = [{label:'看板同步',code:'sync_failed',at:board.rows.length ? board.at : null}]
       await syncBotBadges([],board)
       await orca.host.call('statusBar.update',await countsFor(board)).catch(()=>{})
       orca.panels.post('updated',{at:board.at})
-    }).finally(()=>{refreshing = null})
-    return refreshing
+      return false
+    }
   }
 
   function find(input) {
@@ -138,7 +155,7 @@ export default function activate(orca) {
     return result
   })
   orca.commands.register('syncRead',input=>{
-    if (!input?.turns) return refresh().then(()=>'已刷新任务看板')
+    if (!input?.turns) return schedule.afterCurrent().then(()=>'已刷新任务看板')
     return serialize(async ()=>{
       const status=await rail.status()
       if(!status.active || !status.capabilities?.readSync || input.generation!==status.bridgeGen) return []
@@ -165,7 +182,8 @@ export default function activate(orca) {
       english = input.locale==='en-US'
       if (board) await orca.host.call('statusBar.update',await countsFor(board)).catch(()=>{})
     }
-    if (!board || (input?.refresh && Date.now()-board.at > 2000)) await refresh()
+    if (!board) await refresh()
+    else if (input?.refresh) await schedule.afterCurrent()
     const status = await rail.status()
     // Keep the summary and its navigation targets on the same refresh.
     const {log,...snapshot} = summary(board,state?.seen || {})
@@ -235,11 +253,19 @@ export default function activate(orca) {
         orca.panels.post('reply-state',{id:task.id,at:task.at,revision:task.question?.revision || null,...state})
       }).catch(()=>console.warn('答复状态同步失败'))
       // A collection begun before submission may still contain the old question.
-      void Promise.resolve(refreshing).then(refresh)
+      void schedule.afterCurrent()
     }
   })
+  orca.panels.handle('visibility',(visible,ctx)=>{
+    schedule.visibility(ctx.panel.id,visible===true)
+    return true
+  })
+  orca.events.on('agent.status.changed',()=>schedule.signal())
+  orca.events.on('workspace.changed',()=>{
+    workspaceChanged = true
+    schedule.signal()
+  })
   void refresh()
-  setInterval(refresh,30000).unref()
 }
 
 export function registerBridgeHello(orca,rail,navigation,getBoard) {
