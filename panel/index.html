@@ -87,7 +87,18 @@
           <section id="progress" hidden><h3 id="noteLabel"></h3><div id="note"></div></section>
           <div id="choices"></div>
           <section id="compose" hidden>
-            <label for="reply" id="recipient">自由回复</label>
+            <div id="composeHead">
+              <label for="reply" id="recipient">自由回复</label>
+              <button id="modelTrigger" aria-expanded="false" aria-haspopup="dialog" hidden></button>
+            </div>
+            <div id="modelOptions" hidden>
+              <div id="modelStatus" role="status"></div>
+              <div class="model-actions">
+                <button id="modelRefresh">刷新</button>
+                <button id="modelCancel" hidden>取消待切换</button>
+                <button id="modelApply" class="primary" hidden>确认切换</button>
+              </div>
+            </div>
             <textarea id="reply" maxlength="2000" rows="2" placeholder="写下你的回复…" aria-describedby="notice"></textarea>
             <div class="bar"><span id="notice">Enter 发送，Shift + Enter 换行</span><button id="send" class="primary">回复</button></div>
           </section>

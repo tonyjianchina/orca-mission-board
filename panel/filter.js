@@ -14,8 +14,9 @@ export function unansweredChoices(choices,receipts) {
   return choices.flatMap((choice,index)=>choice.replies.length && !receipts[index] ? [index] : [])
 }
 
-// Display names can repeat between hosts and between Bots and projects.
+// Keep legacy name keys separate from IDs, even when a name equals an ID.
 export function ownerKey(row) {
+  if (row.source==='bot' && row.botId) return JSON.stringify([row.host,'bot','id',row.botId])
   return JSON.stringify([row.host,row.source,row.owner])
 }
 
@@ -26,6 +27,48 @@ function keywords(query) {
 function matches(words,fields) {
   const text = fields.join(' ').toLocaleLowerCase()
   return words.every(word=>text.includes(word))
+}
+
+function distinguishNames(items) {
+  for (const group of Map.groupBy(items,item=>item.name).values()) {
+    if (group.length<2) continue
+    // Number the copies by identity so that a task update cannot renumber them.
+    group.sort((a,b)=>a.id.localeCompare(b.id))
+    group.forEach((item,index)=>{item.label = item.name+' · '+(index+1)})
+  }
+}
+
+export function directoryGroups(owners) {
+  return Map.groupBy(owners,owner=>owner.folder || owner).values()
+}
+
+// Keep a flat list of leaves for navigation. Each folder occupies its first
+// native position, including when the feed interleaves members and loose bots.
+function hostEntries(host,entries) {
+  const bots = entries.filter(owner=>owner.source==='bot')
+  distinguishNames(bots)
+  if (!Array.isArray(host.sidebar) || !bots.length) return entries
+  const byId = new Map(bots.filter(bot=>bot.botId).map(bot=>[bot.botId,bot]))
+  const remaining = new Set(entries)
+  const folders = new Map()
+  const ordered = []
+  for (const item of host.sidebar) {
+    const bot = byId.get(item?.id)
+    if (!bot || !remaining.delete(bot)) continue
+    bot.pinned = item.pinned===true
+    const name = typeof item.folderName==='string' ? item.folderName.trim() : ''
+    if (item.folderId || name) {
+      const id = JSON.stringify([host.id,'folder',item.folderId ? 'id' : 'name',item.folderId || name])
+      if (!folders.has(id)) folders.set(id,{id,pinned:false})
+      bot.folder = folders.get(id)
+      bot.folder.name ||= name
+      if (item.folderPinned===true) bot.folder.pinned = true
+    }
+    ordered.push(bot)
+  }
+  for (const folder of folders.values()) folder.name ||= t('未命名文件夹')
+  distinguishNames(folders.values())
+  return [...directoryGroups(ordered)].flat().concat([...remaining])
 }
 
 // Directory counts describe the surrounding scope, independent of the selected
@@ -48,7 +91,7 @@ export function directoryFor(board,state) {
     if (!inHost) continue
     const id = ownerKey(row)
     if (!owners.has(id)) {
-      owners.set(id,{id,host:row.host,hostName:host.name,source:row.source,type:types[row.source],
+      owners.set(id,{id,host:row.host,hostName:host.name,source:row.source,type:types[row.source],botId:row.botId,
         name:row.owner || t('未命名'),needs:0,running:0,total:0,quiet:0})
     }
     const owner = owners.get(id)
@@ -59,8 +102,10 @@ export function directoryFor(board,state) {
     else owner.total++
   }
   const parents = all ? [...hosts.values()] : Object.entries(types).map(([id,name])=>({id,name}))
-  const entries = [...owners.values()].sort((a,b)=>
+  const sorted = [...owners.values()].sort((a,b)=>
     Number(!a.total)-Number(!b.total) || a.source.localeCompare(b.source) || order.compare(a.name,b.name))
+  const byHost = Map.groupBy(sorted,owner=>owner.host)
+  const entries = [...byHost].flatMap(([id,items])=>hostEntries(hosts.get(id),items))
   const branches = parents.map(parent=>({
     ...parent,
     key:JSON.stringify([state.host,parent.id]),
@@ -74,13 +119,15 @@ export function searchDirectory(branches,query) {
   if (!words.length) return branches
   return branches.map(branch=>({
     ...branch,
-    children:branch.children.filter(owner=>matches(words,[owner.hostName,owner.type,owner.name]))
+    children:branch.children.filter(owner=>matches(words,[owner.hostName,owner.type,owner.label || owner.name,
+      owner.folder?.label || owner.folder?.name]))
   })).filter(branch=>branch.children.length)
 }
 
-export function select(board,state,reading=[]) {
+export function select(board,state,owners) {
   const names = new Map(board.hosts.map(h=>[h.id,h.name]))
   const words = keywords(state.query)
+  if (words.length && !owners) owners = directoryFor(board,state).owners
   const columns = Object.keys(short).map(lane=>({lane,title:lanes[lane],rows:[]}))
   const byLane = new Map(columns.map(column=>[column.lane,column.rows]))
   const quiet = []
@@ -90,21 +137,21 @@ export function select(board,state,reading=[]) {
     if (state.source!=='all' && row.source!==state.source) continue
     if (state.mode==='group' && state.owner && state.owner!==ownerKey(row)) continue
     if (state.hideRead && row.read) continue
-    if (words.length && !matches(words,[row.title,row.context,row.note,row.owner,row.workspace,
-      names.get(row.host),row.number && '#'+row.number])) continue
+    if (words.length) {
+      const owner = owners.get(ownerKey(row))
+      if (!matches(words,[row.title,row.context,row.note,row.owner,row.workspace,owner?.label,
+        owner?.folder?.label || owner?.folder?.name,
+        names.get(row.host),row.number && '#'+row.number])) continue
+    }
     byLane.get(row.lane).push(row)
   }
   const counts = Object.fromEntries(columns.map(column=>[column.lane,column.rows.length]))
   const done = byLane.get('done')
+  done.sort((a,b)=>Number(!!a.read)-Number(!!b.read) || b.at-a.at)
   const unread = done.filter(row=>!row.read)
-  const positions = new Map(reading.map(({id,at},index)=>[id+'@'+at,index]))
-  function position(row) {
-    return positions.get(row.id+'@'+row.at) ?? (row.read ? Infinity : reading.length)
-  }
-  done.sort((a,b)=>position(a)-position(b) || b.at-a.at)
   const groups = columns.filter(column=>!state.lane || state.lane===column.lane)
   if (state.lane==='unread') {
-    groups.push({lane:'done',title:t('未读'),rows:done.filter(row=>position(row)!==Infinity)})
+    groups.push({lane:'done',title:t('未读'),rows:unread})
   }
   return {counts,quiet,groups,unread}
 }

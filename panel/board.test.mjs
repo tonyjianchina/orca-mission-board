@@ -5,8 +5,8 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {JSDOM} from 'jsdom'
 import {summary} from '../model.mjs'
 
-test('详情过期后仍按最新目标跳转，旧回复和关联任务保持锁定',async t=>{
-  const {window} = new JSDOM(readFileSync(new URL('./index.html',import.meta.url),'utf8'))
+function setupPanel(t) {
+  const {window} = new JSDOM(readFileSync(new URL('./index.html',import.meta.url),'utf8'),{pretendToBeVisual:true})
   const {document,Option} = window
   const matchMedia = ()=>({matches:false,addEventListener(){}})
   class ResizeObserver { observe() {} }
@@ -17,6 +17,11 @@ test('详情过期后仍按最新目标跳转，旧回复和关联任务保持�
     for (const key of ['window','document','Option','matchMedia','ResizeObserver']) delete globalThis[key]
   })
 
+  return window
+}
+
+test('刷新时保留未变的卡片与焦点，详情过期后仍按最新目标跳转并锁定旧回复',async t=>{
+  const window=setupPanel(t)
   const host = {id:'10000000-0000-4000-8000-000000000001',name:'公司'}
   const row = {id:host.id+'/agent/a',host:host.id,lane:'done',at:Date.now(),title:'已完成',
     source:'project',owner:'看板',canReply:true,jump:{kind:'session',session:'a'}}
@@ -25,17 +30,51 @@ test('详情过期后仍按最新目标跳转，旧回复和关联任务保持�
   const events = new Map()
   const jumps = []
   const copies = []
+  const visibility = []
+  const problems = []
   window.orca = {plugin:{
     on:(name,fn)=>events.set(name,fn),
     async request(name,input) {
-      if (name==='snapshot') return summary({hosts:[host],rows:[row],at:Date.now(),problems:[]},{[row.id]:row.at})
+      if (name==='visibility') visibility.push(input)
+      if (name==='snapshot') return summary({hosts:[host],rows:[row],at:Date.now(),problems},{[row.id]:row.at})
       if (name==='detail') return detail
       if (name==='copySession') { copies.push(input.link); return true }
       if (name==='jump') jumps.push(input)
     }
   }}
   await import('./board.js')
+  assert.deepEqual(visibility,[true])
+  window.dispatchEvent(new window.Event('pagehide'))
+  assert.equal(await events.get('updated')(),false)
+  window.dispatchEvent(new window.Event('pageshow'))
+  assert.deepEqual(visibility,[true,false,true])
+  await delay(0)
   const $ = id=>document.getElementById(id)
+  // A visible board polls every four seconds, including when nothing
+  // changed. A press or a keyboard action can straddle that completion.
+  const title=document.querySelector('.card .title')
+  const direct=document.querySelector('.card .go')
+  const lane=document.querySelector('.lane.done .lane-title')
+  assert.ok(title && direct && lane)
+  title.focus()
+  const lostFocus=[]
+  title.addEventListener('blur',()=>lostFocus.push('blur'))
+  await events.get('updated')()
+  assert.equal(document.querySelector('.card .title')===title,true,'unchanged refresh replaced the current card')
+  assert.equal(document.querySelector('.card .go')===direct,true)
+  assert.equal(document.querySelector('.lane.done .lane-title')===lane,true)
+  assert.equal(document.activeElement===title,true)
+  assert.deepEqual(lostFocus,[])
+
+  const clock=t.mock.method(Date,'now',()=>row.at+65_000)
+  await events.get('updated')()
+  assert.equal(document.querySelector('.card time').textContent,'1分')
+  assert.equal(document.querySelector('.card .title')===title,true)
+  clock.mock.restore()
+  row.title='更新后的卡片'
+  await events.get('updated')()
+  assert.equal(document.querySelector('.card .title').textContent,row.title)
+  assert.equal(title.isConnected,false)
   // Opening a detail waits on a dynamic module import, not just the next tick.
   async function openCard() {
     document.querySelector('.card .title').click()
@@ -45,6 +84,20 @@ test('详情过期后仍按最新目标跳转，旧回复和关联任务保持�
   await openCard()
   $('reply').value = '草稿'
   $('reply').oninput()
+  assert.equal($('send').disabled,false)
+
+  // Connectivity can change independently of the task list.
+  const stillOpen=document.querySelector('.card .title')
+  problems.push({label:'来源',code:'offline'})
+  await events.get('updated')()
+  assert.equal(document.querySelector('.card .title')===stillOpen,true)
+  assert.equal($('reply').readOnly,true)
+  assert.equal($('send').disabled,true)
+  assert.match($('issues').textContent,/offline/)
+  problems.length=0
+  await events.get('updated')()
+  assert.equal($('issues').hidden,true)
+  assert.equal($('reply').value,'草稿')
   assert.equal($('send').disabled,false)
 
   row.at++
@@ -97,4 +150,236 @@ test('详情过期后仍按最新目标跳转，旧回复和关联任务保持�
   assert.equal($('jump').hidden,true)
   assert.equal($('copySession').hidden,true)
   assert.equal($('copySession').onclick,null)
+})
+
+test('连续阅读按任务保留顺序，更新、重读、加载失败和移出列表都不阻断切换',async t=>{
+  const window=setupPanel(t)
+  const host={id:'local',name:'本机'}
+  const now=Date.now()
+  const [a,b,c,d]=['A','B','C','D'].map((title,i)=>({
+    id:'local/agent/'+title,host:host.id,title,lane:'done',roundId:title,at:now-i,source:'project',owner:'看板',canReply:true
+  }))
+  let rows=[a,b,c],pending
+  const seen={},events=new Map()
+  window.orca={plugin:{
+    on:(name,fn)=>events.set(name,fn),
+    async request(name,input) {
+      if (name==='snapshot') return summary({hosts:[host],rows,at:Date.now(),problems:[]},seen)
+      if (name==='mark') for (const {id,at} of input.rows) seen[id]=at
+      if (name==='detail') {
+        if (pending) return pending.promise
+        const row=rows.find(r=>r.id===input.id)
+        return {at:row.at,lane:row.lane,roundId:row.roundId,revision:null,choices:[],receipts:{}}
+      }
+    }
+  }}
+  await import('./board.js?reading-test')
+  const $=id=>document.getElementById(id)
+  const refresh=()=>events.get('updated')()
+  const arrow=key=>document.body.dispatchEvent(new window.KeyboardEvent('keydown',{key,bubbles:true}))
+  function check(title,position) {
+    assert.equal($('title').textContent,title)
+    assert.equal($('reading').hidden,false)
+    assert.equal($('position').textContent,position)
+  }
+  document.querySelectorAll('.card .title')[1].click()
+  for (let i=0;i<200 && !seen[b.id];i++) await delay(5)
+  assert.equal(seen[b.id],b.at)
+  check('B','2 / 3')
+  b.at=now+1
+  c.at=now+2
+  rows=[d,c,b,a]
+  await refresh()
+  check('B','2 / 3')
+  assert.equal($('reply').readOnly,true)
+  assert.notEqual(seen[b.id],b.at)
+  const review=$('feedback').querySelector('.review')
+  review.focus()
+  await refresh()
+  assert.ok(document.activeElement===review)
+  review.click()
+  await delay(0)
+  check('B','2 / 3')
+  assert.equal(seen[b.id],b.at)
+  assert.equal($('reply').readOnly,false)
+
+  pending=Promise.withResolvers()
+  $('nextResult').click()
+  check('C','3 / 3')
+  assert.ok($('nextResult').disabled)
+  pending.reject(new Error('离线'))
+  pending=null
+  await delay(0)
+  assert.match($('context').textContent,/离线/)
+  assert.equal(seen[c.id],undefined)
+  arrow('ArrowLeft')
+  await delay(0)
+  check('B','2 / 3')
+  // A slow response after two rapid steps must not replace the selected result.
+  pending=Promise.withResolvers()
+  arrow('ArrowRight')
+  check('C','3 / 3')
+  const slow=pending
+  pending=null
+  arrow('ArrowLeft')
+  slow.resolve({at:c.at,lane:c.lane,roundId:c.roundId,revision:null,choices:[],receipts:{}})
+  await delay(0)
+  check('B','2 / 3')
+  assert.equal(seen[c.id],undefined)
+  b.lane='running'
+  b.roundId=null
+  await refresh()
+  check('B','2 / 3')
+  assert.ok($('reply').readOnly)
+  assert.match($('feedback').textContent,/任务已转为进行中/)
+  assert.equal($('feedback').querySelector('.review').textContent,'查看最新进展')
+  $('feedback').querySelector('.review').click()
+  await delay(0)
+  check('B','2 / 3')
+  assert.equal($('phase').textContent,'进行中')
+  c.roundId='new C'
+  await refresh()
+  check('B','2 / 2')
+  assert.ok($('nextResult').disabled)
+  c.roundId='C'
+  rows=[d,c,a]
+  await refresh()
+  check('B','2 / 3')
+  arrow('ArrowRight')
+  await delay(0)
+  check('C','2 / 2')
+  assert.equal(seen[c.id],c.at)
+  $('prevResult').click()
+  await delay(0)
+  check('A','1 / 2')
+  assert.ok($('prevResult').disabled)
+  $('close').click()
+  arrow('ArrowRight')
+  assert.ok($('drawer').hidden)
+})
+
+test('新轮次与旧轮次时间相同，旧回执和迟到详情都不能标读新结果',async t=>{
+  const window=setupPanel(t)
+  const host={id:'local',name:'本机'}
+  const rows=['A','B'].map((title,i)=>({id:title,title,host:'local',at:Date.now()-i,
+    source:'project',owner:'看板',lane:'done',roundId:'old',canReply:true}))
+  const marks=[],events=new Map(),late=Promise.withResolvers()
+  window.orca={plugin:{
+    on:(name,fn)=>events.set(name,fn),
+    async request(name,input) {
+      if (name==='snapshot') return summary({hosts:[host],rows,at:Date.now(),problems:[]},{})
+      if (name==='mark') marks.push(...input.rows)
+      if (name==='detail') {
+        const row=rows.find(r=>r.id===input.id)
+        const data={at:row.at,lane:row.lane,roundId:row.roundId,revision:null,choices:[],receipts:{manual:'accepted'}}
+        if (row.id==='B') await late.promise
+        return data
+      }
+    }
+  }}
+  await import('./board.js?new-round')
+  const $=id=>document.getElementById(id)
+  document.querySelector('.card .title').click()
+  for (let i=0;i<200 && !marks.length;i++) await delay(5)
+  assert.deepEqual(marks.map(r=>r.roundId),['old'])
+  rows[0].roundId='new'
+  await events.get('updated')()
+  await delay(0)
+  assert.match($('feedback').textContent,/有新的完成结果/)
+  assert.ok($('reply').readOnly)
+  $('nextResult').click()
+  rows[1].roundId='new'
+  await events.get('updated')()
+  late.resolve()
+  await delay(0)
+  assert.equal(marks.length,1)
+  assert.ok($('prevResult').disabled)
+  assert.equal($('reading').hidden,false)
+})
+
+test('model writes block every submission path, Escape closes the selector first, stale drafts require review',async t=>{
+  const window=setupPanel(t)
+  const host={id:'local',name:'Test'}
+  const session='10000000-0000-4000-8000-000000000001'
+  const row={id:'local/agent/'+session,host:host.id,lane:'needs',at:Date.now(),title:'Task',
+    source:'project',owner:'Board',canReply:true,jump:{kind:'session',session}}
+  const choice={question:'Which?',replies:[{label:'First'},{label:'Second'}]}
+  const events=new Map(),sends=[]
+  const models=[{id:'a',label:'Data A',efforts:[]},{id:'b',label:'Data B',efforts:[]}]
+  let value={agent:'codex',model:'a',effort:'',models,modelRevision:'v1'}
+  let choices=[choice],writing,stateReads=0
+  window.orca={plugin:{
+    on:(key,fn)=>events.set(key,fn),
+    async request(name,input) {
+      if (name==='snapshot') return {...summary({hosts:[host],rows:[row],at:Date.now(),problems:[]},{}),modelBridge:true}
+      if (name==='detail') return {at:row.at,revision:null,version:null,lane:row.lane,target:'session',
+        choices,available:true,receipts:{}}
+      if (name==='modelState') {stateReads++;return value}
+      if (name==='pickModel') return writing?{agent:'codex',model:value.model==='a'?'b':'a'}:null
+      if (name==='switchModel') {
+        await writing.promise
+        value={...value,model:input.model,modelRevision:'v2'}
+        return value
+      }
+      if (name==='reply') {sends.push(input);return 'OK'}
+    }
+  }}
+  await import('./board.js?model-test')
+  const $=id=>document.getElementById(id)
+  const trusted={isTrusted:true}
+  async function open() {
+    document.querySelector('.card .title').click()
+    for (let i=0;i<200 && ($('compose').hidden || $('modelTrigger').disabled);i++) await delay(5)
+    assert.equal($('compose').hidden,false)
+  }
+  await open()
+  await $('modelTrigger').onclick(trusted)
+  assert.ok($('modelOptions').hidden && !$('drawer').hidden)
+  for (const type of ['single','multiple','combined']) {
+    if (type!=='single') {
+      choices=type==='multiple'?[{...choice,multi:true}]:[choice,choice]
+      await open()
+      for (const b of document.querySelectorAll('.decision .option-row:first-child .option')) b.onclick(trusted)
+    }
+    $('reply').value='draft'
+    $('reply').oninput()
+    writing=Promise.withResolvers()
+    const changing=$('modelTrigger').onclick(trusted)
+    await delay(0)
+    assert.ok($('send').disabled && $('submitAll').disabled)
+    assert.equal($('reply').readOnly,false)
+    $('send').onclick(trusted)
+    $('reply').onkeydown({...trusted,key:'Enter',preventDefault(){}})
+    $('submitAll').onclick(trusted)
+    for (const b of $('choices').querySelectorAll('button')) {
+      assert.ok(b.disabled)
+      b.onclick(trusted)
+    }
+    assert.deepEqual(sends,[])
+    writing.resolve()
+    await changing
+    assert.equal($('reply').value,'draft')
+    assert.equal($('send').disabled,false)
+  }
+  window.dispatchEvent(new window.Event('pagehide'))
+  row.at++
+  assert.equal(await events.get('updated')(),false)
+  window.dispatchEvent(new window.Event('pageshow'))
+  for (let i=0;i<100 && !$('reply').readOnly;i++) await delay(5)
+  assert.ok($('send').disabled && $('reply').readOnly)
+  assert.equal($('feedback').querySelector('button').textContent,'重读并保留草稿')
+  $('feedback').querySelector('button').click()
+  await delay(10)
+  assert.equal($('reply').value,'draft')
+  assert.equal($('send').disabled,false)
+  assert.deepEqual(sends,[])
+  const before=stateReads
+  $('send').onclick(trusted)
+  await delay(10)
+  assert.equal(sends.length,1)
+  assert.equal(stateReads,before,'should not read the old task version immediately after sending')
+  row.at++
+  await events.get('updated')()
+  await delay(10)
+  assert.equal(stateReads,before+1,'refresh the new task revision once it arrives')
 })

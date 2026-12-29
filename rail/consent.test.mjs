@@ -64,6 +64,29 @@ test('combined action requires current consent, qualification and build, and run
   await assert.rejects(unsupported.change(input))
 })
 
+test('same-build bridge updates need an explicit fresh click and keep recovery unchanged',async()=>{
+  const calls=[]
+  const status={active:true,capabilities:{navigationBridge:true},qualified:true,
+    generation:2,version:'1.4.326',appAsarHash:'asar',hash:'A'}
+  const input={action:'upgrade',confirm:true,generation:2,hash:'A'}
+  const rail=railController(async (mode,hash,options)=>{
+    if (mode==='audit') return status
+    calls.push({mode,hash,options})
+    return {...status,capabilities:{...status.capabilities,ownerWindow:true,nativePicker:true}}
+  })
+  for (const patch of [{generation:1},{hash:'stale'},{confirm:false}])
+    await assert.rejects(rail.change({...input,...patch}))
+  await rail.change({...input,clearDisabled:true})
+  await assert.rejects(rail.change(input))
+  for (const patch of [{active:false},{disabled:true},{qualified:false},{capabilities:{}},
+    {capabilities:{navigationBridge:true,ownerWindow:true,nativePicker:false}}]) {
+    const other=railController(async()=>({...status,...patch}))
+    await assert.rejects(other.change(input))
+  }
+  assert.deepEqual(calls,[{mode:'enable',hash:'A',options:{confirm:true,upgrade:true,
+    generation:2,version:'1.4.326',appAsarHash:'asar'}}])
+})
+
 test('startup restores only an authorized, compatible forward upgrade',async()=>{
   for(const [scope,extra,expected] of [
     ['revoked',{},['audit']],
@@ -85,7 +108,7 @@ test('startup restores only an authorized, compatible forward upgrade',async()=>
 test('upgrading a verified earlier bridge is explicit and preserves recovery preferences',async()=>{
   for(const scope of ['revoked','auto-heal-mac']) {
     const calls=[]
-    const prior={active:true,state:'recorded-installed',scope,qualified:true,hash:'A',
+    const prior={active:true,state:'recorded-installed',scope,qualified:true,hash:'A',version:'1.4.324',
       capabilities:{navigationBridge:true},generation:2}
     const rail=railController(async(mode,hash,opts)=>{
       if(mode==='audit'||mode==='coordinate')return prior

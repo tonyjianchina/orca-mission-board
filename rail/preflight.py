@@ -12,7 +12,7 @@ from discover import (Build, Incompatible, require, sha, companion, encode, inje
 
 HERE=Path(__file__).resolve().parent
 ANALYZER=HERE/'vendor/analyzer.cjs'
-GENERATOR='1.6.3'
+GENERATOR='1.7.0'
 RESULTS=('protocolFetchResult','reactEntryResult','navigationResult','coldStartResult')
 
 
@@ -35,17 +35,29 @@ def analyzer():
 
 
 def generate(b,bindings):
-    args=','.join(bindings.get(k,'null') for k in ('store','workspace','host','tab','focus','frames'))
+    args=','.join(bindings.get(k,'null') for k in ('store','workspace','host','tab','focus','frames','rpc','feed','pane'))
     module=(HERE/'vendor'/('read.js' if bindings.get('focus') else 'bridge.js')).read_text()
+    # Older builds get navigation only, with no picker imports or model RPCs.
+    # Keep the factory arity and the unconditional React hook order stable.
+    if not bindings.get('picker'):
+        start=module.index('async function runModelJob(')
+        end=module.index('async function syncBoardReads(',start) if bindings.get('focus') else len(module)
+        module=module[:start]+'async function runModelJob(){}function openModelPicker(){}'+module[end:]
+    else:
+        for name in ('dropdown','menu','entries'):
+            slot='__MB_'+name.upper()+'__'
+            binding=bindings['picker'][name]
+            require(module.count(slot)==2,'picker placeholder')
+            module=module.replace('./'+slot+'.js',binding['file']).replace(slot,binding['symbol'])
     source=module.replace('./__MB_OPEN__.js',bindings['open']).replace('__MB_REVEAL__',bindings['reveal']).replace(
         '__MB_INVENTORY__',bindings['inventory'])
     payload=(';const useLocalMissionBoardRail=((__mbStore,__mbActivateWorktree,__mbTabHost,__mbActivateTab,'
-             '__mbFocusInput,__mbFrames)=>{'+source+'return useLocalMissionBoardRail})('+args+');')
+             '__mbFocusInput,__mbFrames,__mbRpc,__mbFeed,__mbPane)=>{'+source+'return useLocalMissionBoardRail})('+args+');')
     require(payload.count('GENERATION12')==1,'bridge placeholder')
     gen=sha(b.base+GENERATOR.encode()+payload.encode())[:12]
     payload=payload.replace('GENERATION12',gen)
     mixed=not any(n.endswith('.css.js') for n in b.paths)
-    first=encode(b.paths,mixed)
+    first=encode(b.paths,mixed,compact=bool(bindings.get('picker')))
     raw=pad(inject(first+'\n'+b.base.decode().split('\n',1)[1],payload),len(b.raw))
     require(unpack(raw)[0]==b.base,'reversibility')
     return raw,gen
@@ -131,4 +143,5 @@ for(let i=0;i<2;i++) {
         require(time.monotonic()<=deadline,'preflight timeout')
         if trial:
             trial(root,b,graph,bindings)
-        return candidate,dict(bridgeGen=gen,capabilities=dict(navigationBridge=True,ownerWindow=True,readSync=bool(bindings.get('focus'))))
+        return candidate,dict(bridgeGen=gen,capabilities=dict(navigationBridge=True,ownerWindow=True,readSync=bool(bindings.get('focus')),
+            nativePicker=bool(bindings.get('picker') and bindings.get('rpc') and bindings.get('feed') and bindings.get('pane'))))

@@ -15,18 +15,24 @@ from restore import action
 @unittest.skipUnless(os.environ.get('BOARD_RUN_ISOLATED_INTEGRATION')=='1','explicit macOS clone test')
 class MacClone(unittest.TestCase):
     def test_migration_revoke_restore(self):
-        source=Build(APP)
+        source=Build(Path(os.environ.get('BOARD_TEST_APP',APP)))
         self.assertTrue(qualified(source))
-        self.assertEqual(source.classify({}),'recorded-installed')
+        # A signed release starts clean. A previously customized source may
+        # carry grouping alone or a known installation of the old bridge.
+        expected=('factory' if source.raw==source.factory else
+                  'grouped-base' if source.raw==source.base else 'recorded-installed')
+        self.assertEqual(source.classify({}),expected)
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp).resolve()
             app=root/'Orca.app'
-            subprocess.run(['/bin/cp','-cR',APP,app],check=True)
-            self.assertNotEqual(app.resolve(),APP)
+            subprocess.run(['/bin/cp','-cR',source.app,app],check=True)
+            self.assertNotIn(app.resolve(),(source.app,APP))
             lab=Control(app,root/'state',probe=lambda:dict(pluginKey='lab.mission-board',
-                pluginVersion='1.6.3',pluginContentHash='isolated',installedAt=1,machineId='lab',
+                pluginVersion='1.7.0',pluginContentHash='isolated',installedAt=1,machineId='lab',
                 publisher='lab',sourceKind='git',sourceOrigin='repo',policyVersion=1,capabilityHash='test'))
             before=action(lab,'audit')
+            self.assertEqual(before['state'],expected)
+            self.assertEqual(before['hash'],source.hash)
             self.assertFalse(before['active'])
             self.assertFalse(lab.root.exists())
             installed=action(lab,'enable-auto',before['hash'],dict(confirm=True,panels=['editor'],
@@ -35,6 +41,7 @@ class MacClone(unittest.TestCase):
             self.assertFalse(action(lab,'coordinate')['forward'])
             self.assertTrue(installed['active'])
             self.assertTrue(installed['capabilities']['ownerWindow'])
+            self.assertEqual(installed['capabilities']['nativePicker'],source.version=='1.4.326')
             self.assertEqual(installed['staleAtCommit'],['editor'])
             evidence=json.loads((HERE/'qualified-runtimes.json').read_bytes())
             # One runtime can cover multiple verified builds and grouping preferences.

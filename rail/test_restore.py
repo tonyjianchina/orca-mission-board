@@ -108,7 +108,7 @@ class PureFixture(Fixture):
             self.assertFalse(self.ctrl.disabled(True))
 
     def test_registered(self):
-        for prefix in ('4b9fd5f5117b','59d1ecc84679'):
+        for prefix in ('4b9fd5f5117b','59d1ecc84679','104c6294338d'):
             self.assertTrue(any(h.startswith(prefix) for h in LEGACY_RAIL))
         self.assertFalse(any(h.startswith('48754a4bcc5e') for h in LEGACY_RAIL))
 
@@ -116,6 +116,7 @@ class PureFixture(Fixture):
 class Synthetic327(Fixture):
     def test_renamed_graph(self):
         self.assertEqual(self.analyze(self.b),BINDINGS)
+        self.assertNotIn(b'agentSession.',self.data[self.data.rfind(b';const useLocalMissionBoardRail='):])
         self.b.target.write_bytes(self.data)
         graph=self.analyze(self.b,BINDINGS)
         self.assertEqual(len(graph['files']),8)
@@ -140,6 +141,29 @@ class Synthetic327(Fixture):
                 self.assertEqual(len(data)-len(data[:-len(END)].rstrip(b' '))-len(END),delta)
                 self.assertEqual(unpack(data)[0],b.base)
 
+    def test_native_dependency_table(self):
+        paths=['./workspace-one.js','./use-worktree-runtime.js','./terminal-menu.js','./native.css']
+        packed=encode(paths,True,compact=True)
+        self.assertEqual(dependency_table(packed),paths)
+        self.assertTrue(packed.count('replaceAll')>0)
+        with self.assertRaises((ValueError,Incompatible)):
+            dependency_table(packed.replace('workspace','changed'))
+        with self.assertRaises(Incompatible):
+            encode(['./module!.js'],True,compact=True)
+
+    def test_combined_picker_table_and_previous_format(self):
+        from discover import DEPS, DEPS_END, MIXED_END, LEGACY_EXPAND, EXPAND
+        paths=['./native-chat-formatter.js','./agent-workspace.js','./x.css']
+        line=encode(paths,True,compact=True)
+        self.assertIn(EXPAND,line)
+        self.assertEqual(dependency_table(line),paths)
+        previous=DEPS+'"native-chat-formatter|agent-!|x.css"'+LEGACY_EXPAND+MIXED_END+DEPS_END
+        self.assertEqual(dependency_table(previous),paths)
+        with self.assertRaises((Incompatible, ValueError)):
+            dependency_table(previous.replace('formatter','#'))
+        with self.assertRaises((Incompatible, ValueError)):
+            dependency_table(line.replace('native-chat-', 'chat-'))
+
     def test_css_js(self):
         paths=['./style.css.js','./real.css']
         with self.assertRaisesRegex(Incompatible,'MIXED_END'):
@@ -152,9 +176,10 @@ class Synthetic327(Fixture):
             self.analyze(self.b)
 
     def test_missing_binding(self):
-        for injected in (b'(planet,travel,ownerKey,null,null,revisions)',b'(planet,freeName,ownerKey,selectChat,null,revisions)',
-                         b'(planet,travel,ownerKey,selectChat,null)'):
-            altered=self.data.replace(b'(planet,travel,ownerKey,selectChat,null,revisions)',injected)
+        args=b'(planet,travel,ownerKey,selectChat,null,revisions,null,null,null)'
+        for injected in (args.replace(b'selectChat',b'null'),args.replace(b'travel',b'freeName'),
+                         args.replace(b'revisions,null',b'revisions,planet'),args[:-6]+b')'):
+            altered=self.data.replace(args,injected)
             self.assertNotEqual(altered,self.data)
             self.b.target.write_bytes(altered)
             with self.assertRaises(ValueError):

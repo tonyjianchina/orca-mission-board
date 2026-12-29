@@ -59,16 +59,35 @@ test('English UI, one explicit confirmation and optional undo',async t=>{
   assert.deepEqual(calls[3],['railChange',{action:'grant',confirm:true,hash:'X',generation:2}])
   display({...once,scope:'auto-heal-mac',active:true,pausedReason:'policy changed'})
   assert.match($('railNote').textContent,/recovery is paused/)
+  assert.match($('railNote').textContent,/Plugin source or permissions changed/)
   assert.ok(!$('railAuto').hidden)
-  display({...once,scope:'auto-heal-mac',active:true,state:'recorded-installed',capabilities:{navigationBridge:true}})
-  $('railToggle').click()
-  assert.equal($('railOnce').textContent,'Update cross-window navigation')
-  assert.ok(!$('railOnce').hidden && $('railAuto').hidden)
-  await $('railOnce').onclick()
-  assert.deepEqual(calls.at(-1),['railChange',{action:'upgrade',confirm:true,hash:'X',generation:2}])
-  $('railToggle').click()
-  display({...once,active:true,state:'recorded-installed',capabilities:{navigationBridge:true,ownerWindow:true}})
-  assert.ok($('railOnce').hidden)
+  if ($('railOffer').hidden) $('railToggle').click()
+  const legacy={...once,active:true,state:'recorded-installed',capabilities:{navigationBridge:true}}
+  for (const [version,caps,label] of [
+    ['1.4.324',{},'Update cross-window navigation'],
+    ['1.4.326',{},'Update cross-window navigation and model switching'],
+    ['1.4.326',{ownerWindow:true},'Update to enable model switching'],
+    ['1.4.326',{nativePicker:true},'Update cross-window navigation']
+  ]) {
+    display({...legacy,version,scope:'auto-heal-mac',capabilities:{...legacy.capabilities,...caps}})
+    if (version==='1.4.324') assert.match($('railNote').textContent,/does not support model switching/)
+    assert.equal($('railOnce').textContent,label)
+    assert.ok(!$('railOnce').hidden && $('railOnce').classList.contains('primary') && $('railAuto').hidden)
+    await $('railOnce').onclick()
+    assert.deepEqual(calls.at(-1),['railChange',{action:'upgrade',confirm:true,hash:'X',generation:2}])
+    $('railToggle').click()
+  }
+  display({...once,version:'1.4.324'})
+  assert.doesNotMatch($('railNote').textContent,/Compatible builds also support/)
+  assert.ok(!$('railConfirm').hidden)
+  display({...legacy,version:'1.4.326'})
+  assert.equal($('railAuto').classList.contains('primary'),false)
+  for (const patch of [{disabled:true},{transaction:'conflict-manual-recovery'},
+    {version:'1.4.324',capabilities:{navigationBridge:true,ownerWindow:true}},
+    ...([true,false].map(nativePicker=>({capabilities:{navigationBridge:true,ownerWindow:true,nativePicker}})))]) {
+    display({...legacy,version:'1.4.326',...patch})
+    assert.ok($('railOnce').hidden)
+  }
   display({...once,qualified:false})
   assert.ok($('railConfirm').hidden && $('railOnce').hidden && $('railAuto').hidden)
 })

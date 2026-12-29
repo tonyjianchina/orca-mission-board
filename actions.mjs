@@ -107,10 +107,16 @@ function choiceLine(question,choice,english) {
   return {index,line:decision.question+' → '+labels.join(english?', ':'、')}
 }
 
-function answerFor(task,input) {
-  if (!task.canReply || !task.session || input.confirm!==true ||
+export function checkRevision(task,input) {
+  if (!task.canReply || !task.session ||
       input.version!==(task.version ?? null) || input.at!==task.at ||
+      (input.roundId ?? null)!==(task.roundId ?? null) ||
       input.revision!==(task.question?.revision ?? null)) throw new Error('任务已变化，请重新打开详情')
+}
+
+function answerFor(task,input) {
+  checkRevision(task,input)
+  if (input.confirm!==true) throw new Error('任务已变化，请重新打开详情')
   const q = task.question
   const english = input.locale==='en-US'
   const prefix = task.number ? (english?'Item #':'关于事项 #')+task.number : ''
@@ -133,16 +139,17 @@ function answerFor(task,input) {
   return {keys,message}
 }
 
-async function checkDestination(task,handle,run) {
+export async function checkDestination(task,handle,run=cli) {
   const current = await run(task.host,['agent','show',handle])
   if (current.kind!=='chat' || current.orcaSessionId!==task.session) throw new Error('会话标识已变化，请刷新')
   if (task.number && !current.places?.length) {
     const {chats} = await run(task.host,['bot','chats','--bot',task.jump.bot])
     if (!chats.some(c=>c.id===task.session && !c.closed)) throw new Error('请先打开原会话')
   } else if (!current.places?.some(a=>a.kind==='chat' && (task.number || a.updatedAt===task.at))) {
-    throw new Error('会话状态已变化，请在原会话中核对')
+    throw Object.assign(Error('会话状态已变化，请在原会话中核对'),{code:'stale_chat'})
   }
-  if (!task.number) return
+  const place = current.places?.length===1 ? current.places[0] : null
+  if (!task.number) return place
   const {item} = await run(task.host,['bot','item','show',String(task.number)])
   // The displayed completion time may include a later turn in the same chat.
   const changed = task.lane==='done'
@@ -152,13 +159,46 @@ async function checkDestination(task,handle,run) {
       item.owner?.botId!==task.jump.bot || changed || questionDetails(item).revision!==task.question.revision) {
     throw new Error('事项或问题已变化，请重新打开详情')
   }
+  return place
 }
 
-export function replyHandler(run=cli,storage=new Map()) {
+// agent show returns the durable CLI id even after /clear. Its single chat
+// place identifies the live session. The renderer verifies the entire pane key
+// with Orca's decoder before using this id for any model operation.
+export function sessionTarget(task,place) {
+  if (place?.kind!=='chat' || place.orcaSessionId!==task.session ||
+      (place.hostId && !['local',task.host,'runtime:'+task.host].includes(place.hostId))) return null
+  const sessionId=/^structured-agent-session-(.+):[^:]+$/.exec(place.paneKey)?.[1]
+  if (!sessionId || sessionId.startsWith('bot-group-')) return null
+  return {host:task.host,sessionId,paneKey:place.paneKey}
+}
+
+export function conversationLock() {
   const pending = new Set()
+  return async (task,fn)=>{
+    const held = new Set()
+    function reserve(session) {
+      const key=JSON.stringify([task.host,session])
+      if (held.has(key)) return
+      if (pending.has(key)) throw Error('当前会话正在发送或切换模型，请稍后重试')
+      pending.add(key)
+      held.add(key)
+    }
+    try {
+      reserve(task.session)
+      return await fn(place=>{
+        const target=sessionTarget(task,place)
+        if (target) reserve(target.sessionId)
+        return target
+      })
+    } finally { for (const key of held) pending.delete(key) }
+  }
+}
+
+export function replyHandler(run=cli,storage=new Map(),lock=conversationLock(),verify) {
   // Follow-ups belong to one completion, independently of prior question receipts.
   function storageKey(task) {
-    const turn = task.lane==='done' ? ['done',task.at] : task.question?.event || task.at
+    const turn = task.lane==='done' ? ['done',task.roundId ?? task.at] : task.question?.event || task.at
     return createHash('sha256').update(JSON.stringify([
       task.host,task.id,turn
     ])).digest('hex')
@@ -166,19 +206,17 @@ export function replyHandler(run=cli,storage=new Map()) {
   async function receipts(task) {
     return await storage.get(storageKey(task)) || {}
   }
-  async function reply(task,input) {
+  async function reply(task,input,panel) {
     const {keys,message} = answerFor(task,input)
-    const destination = JSON.stringify([task.host,task.session])
-    if (pending.has(destination)) throw new Error('当前会话正在发送')
-    pending.add(destination)
-    try {
+    return lock(task,async reserve=>{
       const prior = await receipts(task)
       if (prior.manual || keys.some(key=>prior[key])) throw new Error('已有提交记录，请在原会话核对')
       if (input.answers && keys.length!==unansweredChoices(task.question.choices,prior).length) {
         throw new Error('请选完所有待答项后一起提交')
       }
       const handle = 'orca_session_id:'+task.session
-      await checkDestination(task,handle,run)
+      const target=reserve(await checkDestination(task,handle,run))
+      if (verify) await verify(task,input,panel,target)
       // All answers in one message share a single reservation and receipt.
       const id = storageKey(task)
       function save(status) {
@@ -190,14 +228,15 @@ export function replyHandler(run=cli,storage=new Map()) {
       try {
         const result = await run(task.host,['agent','send',handle,message])
         if (result?.status!=='accepted' || result.receipt?.orcaSessionId!==task.session ||
-            !result.receipt.requestId) throw new Error('invalid_receipt')
+            !result.receipt.requestId || (input.modelRevision && result.receipt.chat?.sessionId!==target?.sessionId))
+          throw new Error('invalid_receipt')
         await save('accepted')
         const received = keys.length>1 ? '原会话已接收 '+keys.length+' 项答复' : '原会话已接收'
         return result.receipt.delivery==='admitted_queued' ? received+'，正在排队' : received
       } catch {
         throw new Error('未能确认送达，请在原会话核对，已暂停重复提交')
       }
-    } finally { pending.delete(destination) }
+    })
   }
   reply.receipts = receipts
   return reply

@@ -1,9 +1,11 @@
 import {t,english,locale,translateShell} from './locale.js'
 import {railControls} from './rail.js'
+import {modelSwitcher} from './model-switcher.js'
 import {residentControls} from './resident.js'
 import {initial,select,short,lanes,fullyReplied,unansweredChoices,directoryFor} from './filter.js'
 import {$,active,button,el} from './dom.js'
 import {navigation} from './navigation.js'
+import {observeVisibility} from './visibility.js'
 import {setupSidebars} from './sidebar.js'
 import {handleLinks,linkedText,webAddress} from './rich-text.js'
 import {clearImages,displayImages,previewImages} from './images.js'
@@ -16,12 +18,14 @@ let state = views.group
 const api = window.orca
 async function request(name,input=null) {
   try {
-    const value = await api.plugin.request(name,input,{timeoutMs:30000})
+    const timeoutMs=name==='switchModel'?90000:name==='pickModel'?120000:30000
+    const value = await api.plugin.request(name,input,{timeoutMs})
     return ['reply','jump','jumpResult','wide','openTaskFile'].includes(name) && typeof value==='string' ? t(value) : value
   } catch (error) {
-    throw new Error(t(error.message))
+    throw new Error(t(String(error.message || error).replace(/^.*? with action_failed: /,'')))
   }
 }
+const modelControls = modelSwitcher(request,syncDetail)
 const displayRail = railControls(request)
 const displayResident = residentControls(request)
 api.plugin.on('resident',displayResident)
@@ -180,7 +184,10 @@ function card(r) {
   title.setAttribute('aria-label',(unread?t('未读 · '):'')+r.title)
   if (unread) title.prepend(el('i','bell'))
   const date = el('time','',relative(r.at))
-  if (r.at) date.title = (start?t('最近更新 '):'')+fullTime(r.at)
+  if (r.at) {
+    date.dataset.relativeAt = r.at
+    date.title = (start?t('最近更新 '):'')+fullTime(r.at)
+  }
   const parts = []
   const chip = el('span','host',host.short)
   chip.title = host.name
@@ -266,13 +273,12 @@ function health() {
   $('issues').textContent = errors.join('\n')
   $('issues').hidden = !errors.length
 }
-function render() {
-  if (!board) return
+function renderList() {
   hosts = new Map(board.hosts.map(h=>[h.id,{...h,short:h.id==='local'?t('本机'):h.name}]))
   if (state.host!=='all' && !hosts.has(state.host)) state.host='all'
   const scope = directoryFor(board,state)
   if (state.owner && !scope.owners.has(state.owner)) state.owner = null
-  const {groups,counts,quiet,unread} = select(board,state,reading)
+  const {groups,counts,quiet,unread} = select(board,state,scope.owners)
   controls({...counts,unread:unread.length})
   nav.render(state,scope)
   const focused = document.activeElement
@@ -288,6 +294,23 @@ function render() {
   if (expanded && !$('quiet').hidden) $('board').append(group({lane:'quiet',title:lanes.quiet,rows:quiet}))
   if (prior) cardFor(prior)?.querySelector('.'+focused.className)?.focus({preventScroll:true})
   if (heading) grid.querySelector('.'+heading+' .lane-title')?.focus({preventScroll:true})
+}
+
+// A refresh may finish between pointer down and click. Preserve the controls
+// when the feed and filters match, even as the clock and diagnostics advance.
+let renderedList
+function render() {
+  if (!board) return
+  const key = JSON.stringify([board.hosts,board.rows,state,new Date().toDateString()])
+  if (key!==renderedList) {
+    renderList()
+    renderedList = key
+  } else {
+    for (const stamp of $('board').querySelectorAll('time[data-relative-at]')) {
+      const label = relative(Number(stamp.dataset.relativeAt))
+      if (label!==stamp.textContent) stamp.textContent = label
+    }
+  }
   $('updated').textContent = english ? 'Updated '+time(board.at) : time(board.at)+' 更新'
   health()
   syncDetail()
@@ -378,12 +401,14 @@ function syncDetail() {
   const row = board.rows.find(r=>r.id===selected.id)
   // Navigation uses the current task ID. Replies and child indices belong to the loaded revision.
   syncJump(row)
+  updateReading()
   if (!detail) return
-  const sameVersion = row && row.at===selected.at && row.revision===detail.revision
+  const sameRound = row && row.roundId===selected.roundId
+  const sameVersion = sameRound && row.at===selected.at && row.revision===detail.revision
   const accepted = fullyReplied(detail.choices,detail.receipts)
   const waiting = row?.lane==='waiting' && row.replied
   const stale = !sameVersion || (row.lane!==selected.lane && !waiting)
-  if (stale && row && (waiting || accepted) && !sending && !$('reply').value) {
+  if (stale && sameRound && row.lane!=='done' && (waiting || accepted) && !sending && !$('reply').value) {
     void openDetail(row)
     return
   }
@@ -399,12 +424,13 @@ function syncDetail() {
   }
   const blocked = stale || !!lastError || board.problems.length>0 || Date.now()-board.at>90000
   if (!blocked && $('feedback').classList.contains('sync')) feedback('')
-  const locked = blocked || sending || !!detail.receipts.manual
-  updateReading()
+  const readOnly = blocked || sending || !!detail.receipts.manual
   for (const b of $('children').querySelectorAll('button')) b.disabled = stale
   $('compose').hidden = !selected.canReply || ((accepted || waiting) && !$('reply').value)
+  modelControls.update(selected,detail,readOnly,board.modelBridge && !$('compose').hidden,board.at)
+  const locked = readOnly || modelControls.busy()
   $('send').disabled = locked || !$('reply').value.trim()
-  $('reply').readOnly = locked
+  $('reply').readOnly = readOnly
   syncCombined(locked,stale || answered || !!detail.receipts.manual)
   const decisions = detail.choices.map((decision,index)=>{
     const available = selected.canReply && detail.available && decision.replies.length>0
@@ -432,11 +458,32 @@ function syncDetail() {
   }
   if (blocked && !sending && (stale || selected.canReply)) {
     const received = Object.values(detail.receipts).includes('accepted')
-    if (stale && (received || waiting)) {
+    if (stale && sameRound && row.lane===selected.lane && (received || waiting) && row.lane!=='done') {
       feedback(row?.lane==='needs' ? t('任务有新的待处理内容，请重新打开详情') : t('原会话已接收，任务已更新'),false,true)
       return
     }
-    feedback(stale?t('任务已更新，请重新打开详情'):t('数据不完整，请刷新后再答复'),true,true)
+    if (!stale) return feedback(t('数据不完整，请刷新后再答复'),true,true)
+    if (!row) return feedback(t('当前列表中已找不到此任务'),false,true)
+    // Do not silently carry an old answer over to another chat or question.
+    const draft=$('reply').value
+    const canKeepDraft=sameRound && board.modelBridge && row.canReply && row.sessionLink &&
+      row.sessionLink===selected.sessionLink && row.revision===detail.revision && !drafts.has(draftKey(row))
+    if (modelControls.busy() || (draft && !canKeepDraft)) return feedback(t('任务已更新，请重新打开详情'),true,true)
+    const moved = row.lane!==selected.lane
+    const notice = moved ? t('任务已转为')+lanes[row.lane] :
+      !sameRound && row.lane==='done' ? t('有新的完成结果') : t('任务已更新')
+    let review=$('feedback').querySelector('.review')
+    if (!review || $('feedback').firstChild.textContent!==notice) {
+      feedback(notice,false,true)
+      review=el('button','review')
+      $('feedback').append(review)
+    }
+    review.textContent=t(draft?'重读并保留草稿':moved?'查看最新进展':'重新读取详情')
+    review.onclick=()=>{
+      if (!board.rows.includes(row) || selected?.id!==row.id) return
+      if (draft) drafts.set(draftKey(row),draft)
+      void openDetail(row)
+    }
   }
 }
 
@@ -446,7 +493,7 @@ function submitPicks(index) {
 }
 
 function pick(index,i) {
-  if (sending) return
+  if (sending || modelControls.busy()) return
   const d = detail.choices[index]
   const picks = detail.picks[index]
   if (!d.multi && !detail.grouped) return submit({choice:{index,picks:[i]}})
@@ -601,7 +648,7 @@ function cardFor(id) {
 }
 
 function draftKey(row) {
-  return JSON.stringify([row.id,row.revision,row.at])
+  return JSON.stringify([row.id,row.roundId,row.revision,row.at])
 }
 
 function closeDetail(restoreFocus=true) {
@@ -611,13 +658,12 @@ function closeDetail(restoreFocus=true) {
   card?.removeAttribute('aria-current')
   drawerSize.cancel()
   $('drawer').hidden = true
+  $('reading').hidden = true
+  modelControls.reset()
   selected = null
   detail = null
   $('reply').value = ''
-  if (reading.length) {
-    reading = []
-    render()
-  }
+  reading = []
   if (restoreFocus) {
     const current = card && cardFor(card.dataset.rowId)
     const trigger = current?.querySelector('.'+triggerClass) || current?.querySelector('.title') || $('board')
@@ -638,12 +684,15 @@ function showDetail(r,trigger) {
   if (trigger?.matches(':focus-visible')) $('close').focus({preventScroll:true})
 }
 
-async function openDetail(r,trigger,stepping=false) {
-  if (!stepping) {
-    reading = r.lane==='done' && !r.read ? select(board,state).unread : []
+async function openDetail(r,trigger) {
+  // Only a card click starts a batch. Stepping and reloading keep the anchor.
+  if (trigger) {
+    reading = r.lane==='done' && !r.read
+      ? select(board,state).unread.map(({id,roundId})=>({id,roundId})) : []
   }
   // The same card may be opened twice while its first request is still in flight.
   const selection = {...r}
+  modelControls.reset()
   selected = selection
   detail = null
   clearCard()
@@ -667,16 +716,19 @@ async function openDetail(r,trigger,stepping=false) {
   $('context').textContent = t('正在读取…')
   $('children').replaceChildren()
   $('choices').replaceChildren()
-  for (const id of ['combined','compose','background','completion','reading','progress']) $(id).hidden = true
+  for (const id of ['combined','compose','background','completion','progress']) $(id).hidden = true
   syncJump(r)
+  updateReading()
   $('reply').value = drafts.get(draftKey(r)) || ''
   showDetail(r,trigger)
   try {
     const [data,native] = await Promise.all([request('detail',{id:r.id}),renderer])
     if (selected!==selection) return
-    if (data.at!==r.at || data.revision!==r.revision) throw new Error(t('任务已变化，请重新打开'))
+    if (data.at!==r.at || data.revision!==r.revision || (data.roundId ?? null)!==(r.roundId ?? null) ||
+        data.lane!==r.lane) throw new Error(t('任务已变化，请重新打开'))
     displayDetail(r,data,native)
-    if (r.lane==='done' && !r.read && data.lane==='done') {
+    if (selected===selection && r.lane==='done' && !r.read &&
+        board.rows.some(row=>row.id===r.id && row.lane==='done' && row.roundId===r.roundId)) {
       await markRead([r],null,selection)
     }
   } catch(error) {
@@ -685,7 +737,7 @@ async function openDetail(r,trigger,stepping=false) {
 }
 
 async function submit(answer) {
-  if (!detail || sending) return
+  if (!detail || sending || modelControls.busy()) return
   const current = detail
   const row = selected
   const keys = answer.answers?.map(a=>a.index) ?? [answer.choice?.index ?? 'manual']
@@ -694,8 +746,8 @@ async function submit(answer) {
   syncDetail()
   feedback(t('正在提交…'))
   try {
-    const result = await request('reply',{id:row.id,at:row.at,version:current.version,
-      revision:current.revision,...answer,confirm:true,locale})
+    const result = await request('reply',{id:row.id,at:row.at,roundId:row.roundId,version:current.version,
+      revision:current.revision,...answer,confirm:true,locale,modelRevision:modelControls.revision()})
     for (const key of keys) current.receipts[key] = 'accepted'
     if (manual) drafts.delete(draftKey(row))
     if (selected && draftKey(selected)===draftKey(row)) {
@@ -707,7 +759,9 @@ async function submit(answer) {
     } else message(row.title+' · '+result)
   } catch(error) {
     if (detail===current) {
-      for (const key of keys) current.receipts[key] ??= 'failed'
+      // A model guard runs before admission. No delivery receipt was reserved.
+      if (modelControls.blocked(error.message)) modelControls.changed(row.id)
+      else for (const key of keys) current.receipts[key] ??= 'failed'
       feedback(error.message,true)
     } else message(row.title+' · '+error.message)
   } finally {
@@ -739,7 +793,7 @@ async function markRead(rows,control,origin) {
     closeDetail(false)
   }
   try {
-    await request('mark',{rows:rows.map(({id,at})=>({id,at}))})
+    await request('mark',{rows:rows.map(({id,at,roundId})=>({id,at,roundId}))})
     await fetchBoard()
   } catch(error) {
     message(t('已读状态保存失败 · ')+error.message,origin)
@@ -749,15 +803,24 @@ async function markRead(rows,control,origin) {
 }
 
 function updateReading() {
+  if (reading.length<2) {
+    $('reading').hidden = true
+    return
+  }
+  // Keep the original order. Even an archived result that disappeared after
+  // marking it read still anchors the drawer until the reader moves on.
   const current = new Map(board.rows.filter(r=>r.lane==='done').map(r=>[r.id,r]))
-  reading = reading.filter(r=>current.get(r.id)?.at===r.at)
-  const index = reading.findIndex(r=>r.id===selected.id && r.at===selected.at)
-  $('reading').hidden = index<0 || reading.length<2
-  $('position').textContent = (index+1)+' / '+reading.length
+  const available = reading.filter(r=>r.id===selected.id ||
+    (current.has(r.id) && current.get(r.id).roundId===r.roundId))
+  const index = available.findIndex(r=>r.id===selected.id)
+  $('reading').hidden = index<0
+  if (index<0) return
+  const position = (index+1)+' / '+available.length
+  if ($('position').textContent!==position) $('position').textContent = position
   for (const [id,offset] of [['prevResult',-1],['nextResult',1]]) {
-    const row = reading[index+offset]
+    const row = current.get(available[index+offset]?.id)
     $(id).disabled = !row
-    $(id).onclick = row ? ()=>openDetail(current.get(row.id),null,true) : null
+    $(id).onclick = row ? ()=>openDetail(row) : null
   }
 }
 $('reply').oninput = ()=>{
@@ -769,7 +832,9 @@ $('reply').oninput = ()=>{
 $('jump').onclick = ()=>action('jump',{id:selected.id},$('jump'))
 $('close').onclick = ()=>closeDetail()
 document.addEventListener('keydown',event=>{
-  if (event.isComposing || event.defaultPrevented || event.target.matches('input,select')) return
+  if (event.isComposing || event.defaultPrevented) return
+  if (event.key==='Escape' && modelControls.close(true)) {event.preventDefault();return}
+  if (event.target.matches('input,select')) return
   if (event.key==='Escape' && (selected || state.lane)) {
     event.preventDefault()
     if (selected) closeDetail()
@@ -839,14 +904,18 @@ async function probeBridge() {
 void probeBridge()
 setInterval(probeBridge,5000)
 api.plugin.on('rail-progress',displayRail)
-api.plugin.on('updated',()=>fetchBoard())
+const visible = observeVisibility(request,()=>fetchBoard())
+api.plugin.on('updated',()=>visible() && fetchBoard())
+api.plugin.on('model-changed',data=>modelControls.changed(data.id))
 api.plugin.on('reply-state',data=>{
-  if (!detail || selected.id!==data.id || selected.at!==data.at || detail.revision!==data.revision) return
+  if (!detail || selected.id!==data.id || selected.at!==data.at || selected.roundId!==data.roundId ||
+      detail.revision!==data.revision) return
   if (data.receipts) Object.assign(detail.receipts,data.receipts)
   else detail.receipts[data.key] = data.status
   syncDetail()
 })
 setInterval(()=>{
+  if (!visible()) return
   health()
   syncDetail()
   if (!board || Date.now()-board.at>60000) void fetchBoard()

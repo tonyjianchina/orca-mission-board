@@ -1,15 +1,14 @@
-2026-12-29 · Isolated Orca 1.4.324 · Electron 45.8.2 · generator 1.6.3
+2026-12-29 · Isolated Orca 1.4.324 · Electron 45.8.2 · generator 1.7.0
 python3 -B rail/test_loader.py
-Both runs used disposable copies of the same application. The second run also
-restored the signed factory resources on its input copy before testing.
-Tier A 166 modules 571 edges 65 global names
 App-B2mvEcb7.js 1205733 bytes on disk, via ASAR and via the Electron file protocol
-Initial and repeat file protocol loads each observed 167 modules
+Tier A 166 modules 571 edges 65 global names
+initial Electron file protocol modules: 167
+repeat Electron file protocol modules: 167
 test_entry.cjs Verified dependency paths: 1651
 test_native.cjs Native reducers: native → board, board → native, siblings, waiting, repeat, stale in-flight read passed
 test_badge.cjs Verified Bot catalog dependency paths: 213
 Navigation passed 60 cases, 238 assertions
-Grouped baseline, COLD_START_PASS 6446533d5a2a
-Factory baseline, COLD_START_PASS 6555bb67fffe
 The development host reported a missing native keyboard helper.
 Window ownership and selection receipts in the navigation suite are controlled fixtures.
+Grouped baseline, COLD_START_PASS e15dd2ddff15
+Factory baseline, COLD_START_PASS c904b4bfb3fe

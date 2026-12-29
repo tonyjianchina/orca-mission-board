@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "mission-board",
   "name": "Mission Board · 任务看板",
-  "version": "1.6.3",
+  "version": "1.7.0",
   "description": "Track agents, reply to bots and read results across paired Macs. 跨主机查看任务、回复 Bot、阅读完成结果。",
   "engines": {
     "orca": ">=1.4.323"
@@ -11,6 +11,10 @@
   "main": "worker.mjs",
   "pluginApi": 1,
   "contributes": {
+    "events": [
+      {"on": "agent.status.changed"},
+      {"on": "workspace.changed"}
+    ],
     "panels": [
       {
         "id": "board",
@@ -66,6 +70,9 @@
     ]
   },
   "capabilities": [
+    {
+      "kind": "agent:read"
+    },
     {
       "kind": "workspace:read"
     },

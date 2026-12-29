@@ -1,21 +1,30 @@
 import {linkTarget} from './panel/session-link.js'
-import {readBridge,completionState} from './read-state.mjs'
+import {readBridge,completionState,sameCompletion} from './read-state.mjs'
 import {collector} from './sources.mjs'
+import {createRefreshScheduler} from './refresh-scheduler.mjs'
+import {readBotSidebar} from './bot-sidebar.mjs'
 import {openTaskFile,taskDescription} from './task-files.mjs'
 import {build,summary,badge,syncReplies} from './model.mjs'
-import {copySessionLink,resolveNavigationTarget,navigate,pairedNavigation,replyHandler,showBoard} from './actions.mjs'
+import {copySessionLink,resolveNavigationTarget,navigate,pairedNavigation,replyHandler,showBoard,conversationLock} from './actions.mjs'
+import {modelBridge} from './model-bridge.mjs'
+import {sessionModels} from './session-model.mjs'
 import {markdownService} from './native/client.mjs'
 import {pluginKey,railController,bridgeStatus,railStatus,botBadgeStatus} from './rail/lifecycle.mjs'
 import {illustrationFor,imageChunk,imageInfo} from './attachments.mjs'
 import {createResident} from './rail/resident.mjs'
 import {nativeResident} from './rail/resident-host.mjs'
 
-let resident
-export async function deactivate() { await resident?.stop() }
+let resident, scheduler
+export async function deactivate() {
+  scheduler?.dispose()
+  await resident?.stop()
+}
 
 export default function activate(orca) {
   const collect = collector(orca)
-  const reply = replyHandler(undefined,orca.storage)
+  let workspaceChanged = false
+  const schedule = scheduler = createRefreshScheduler(refreshBoard)
+  const refresh = () => schedule.refresh()
   let probe=0
   const rail = railController(undefined,status=>{
     orca.panels.post('rail-progress',status)
@@ -33,7 +42,6 @@ export default function activate(orca) {
   const markdown = pluginKey ? markdownService() : null
   orca.panels.handle('markdown',input=>markdown?.request(input) ?? null)
   let board
-  let refreshing
   let english = false
   const native = readBridge()
   let state
@@ -62,6 +70,11 @@ export default function activate(orca) {
       await orca.storage.set('completion-v2',updated)
     }
     state = updated
+    // Don't change the round on rows held by in-flight detail or reply requests.
+    next = {...next,rows:next.rows.map(row=>{
+      const roundId = row.lane==='done' ? state.rounds[row.id].id : undefined
+      return row.roundId===roundId ? row : {...row,roundId}
+    })}
     if (local) native.request(changes.map(c=>c.row))
     next.counts.unread = next.rows.filter(r=>r.lane==='done' && state.seen[r.id]!==r.at).length
     const status = await countsFor(next)
@@ -82,30 +95,40 @@ export default function activate(orca) {
     catch { console.warn('Bot 角标同步失败') }
   }
 
-  async function update() {
-    const [feed] = await Promise.all([collect(),loadState()])
+  async function update(reason) {
+    const quick = reason==='timer' && !board?.problems.length
+    const reloadDirectory = workspaceChanged || !!board?.problems.length
+    workspaceChanged = false
+    const [feed] = await Promise.all([collect({quick,reloadDirectory}),loadState()])
+    const sidebar = await readBotSidebar(feed.data)
+    for (const {host} of feed.data) {
+      if (sidebar[host.id]?.length) host.sidebar = sidebar[host.id]
+    }
     await serialize(async ()=>{
-      const next = build(feed,Date.now(),state.inbox)
+      const next = build(feed,Date.now(),state.inbox,state.rounds)
       await syncReplies(next,reply.receipts)
       const previousLog = board?.log
       const status = await publish(next)
       await syncBotBadges(feed.data,next)
-      next.log = JSON.stringify({hosts:feed.data.map(d=>[d.host.name,d.bots.length,d.trees.length,d.agents.length]),
+      board.log = JSON.stringify({hosts:feed.data.map(d=>[d.host.name,d.bots.length,d.trees.length,d.agents.length]),
         counts:next.counts,issues:next.problems.map(p=>p.code),badge:status.text})
-      if (next.log!==previousLog) console.info('看板同步',next.log)
+      if (board.log!==previousLog) console.info('看板同步',board.log)
     })
   }
 
-  function refresh() {
-    if (!refreshing) refreshing = update().catch(async error => {
+  async function refreshBoard(reason) {
+    try {
+      await update(reason)
+      return !board.problems.length
+    } catch (error) {
       console.warn('看板同步失败', error.code || error.name)
       if (!board) board = build({data:[],problems:[]})
       board.problems = [{label:'看板同步',code:'sync_failed',at:board.rows.length ? board.at : null}]
       await syncBotBadges([],board)
       await orca.host.call('statusBar.update',await countsFor(board)).catch(()=>{})
       orca.panels.post('updated',{at:board.at})
-    }).finally(()=>{refreshing = null})
-    return refreshing
+      return false
+    }
   }
 
   function find(input) {
@@ -120,7 +143,7 @@ export default function activate(orca) {
       if (!targets.length || input.read===false) throw new Error('请选择未读的完成结果')
       const changes = targets.map(target=>{
         const row = find(target)
-        if (row.lane!=='done' || row.at!==target.at) throw new Error('完成记录已变化，请刷新')
+        if (!sameCompletion(row,target)) throw new Error('完成记录已变化，请刷新')
         return {row,read:true}
       })
       await publish(board,changes,true)
@@ -129,7 +152,37 @@ export default function activate(orca) {
   }
 
   const navigation = pairedNavigation(orca,(id,gen)=>!!gen && rail.windows.usable(id,gen))
-  registerBridgeHello(orca,rail,navigation,()=>board)
+  const bridge=modelBridge(orca,rail,async()=>{
+    await orca.host.call('statusBar.update',bridgeStatus(board.counts,await rail.status(),++probe))
+  })
+  const lock=conversationLock()
+  const models=sessionModels(bridge,lock)
+  const reply=replyHandler(undefined,orca.storage,lock,models.verify)
+  registerBridgeHello(orca,rail,navigation,()=>board,bridge)
+  function modelRequest(name,run) {
+    orca.panels.handle(name,async (input,ctx)=>{
+      try { return await run(find(input),input,ctx.panel) }
+      catch (error) {
+        // Waking a dormant session can publish a newer timestamp. Keep the
+        // strict destination check and offer that revision for explicit review.
+        if (error.code==='stale_chat') void schedule.afterCurrent()
+        throw error
+      }
+    })
+  }
+  modelRequest('modelState',models.state)
+  modelRequest('pickModel',models.pick)
+  modelRequest('switchModel',async (task,input,panel)=>{
+    const valid=()=>{
+      const row=find(input)
+      return !board.problems.length && Date.now()-board.at<=90000 && row.canReply &&
+        row.session===task.session && row.at===task.at && row.version===task.version &&
+        row.question?.revision===task.question?.revision
+    }
+    if (!valid()) throw Error('数据不完整，请先刷新')
+    try { return await models.apply(task,input,panel,valid) }
+    finally { orca.panels.post('model-changed',{id:task.id}) }
+  })
   orca.panels.handle('probeBridge',async(_,ctx)=>{
     const result=await rail.windows.update(ctx.panel.id)
     const status=await rail.status()
@@ -138,13 +191,16 @@ export default function activate(orca) {
     return result
   })
   orca.commands.register('syncRead',input=>{
-    if (!input?.turns) return refresh().then(()=>'已刷新任务看板')
+    if (!input?.turns) return schedule.afterCurrent().then(()=>'已刷新任务看板')
     return serialize(async ()=>{
       const status=await rail.status()
       if(!status.active || !status.capabilities?.readSync || input.generation!==status.bridgeGen) return []
       if (!board || !state || Date.now()-board.at>90000) return []
-      const {changes,acknowledge} = native.accept(board.rows,input.turns)
-      const updates = changes.filter(({row,read})=>(state.seen[row.id]===row.at)!==read)
+      const {changes,acknowledge} = native.accept(board.rows,input.turns,Date.now(),state.rounds)
+      const updates = changes.filter(({row,read,start})=>{
+        const round = state.rounds[row.id]
+        return start!==round.start || (!round.confirmed && (state.seen[row.id]===row.at)!==read)
+      })
       if (updates.length) await publish(board,updates)
       return acknowledge
     }).then(acknowledge=>{
@@ -165,7 +221,8 @@ export default function activate(orca) {
       english = input.locale==='en-US'
       if (board) await orca.host.call('statusBar.update',await countsFor(board)).catch(()=>{})
     }
-    if (!board || (input?.refresh && Date.now()-board.at > 2000)) await refresh()
+    if (!board) await refresh()
+    else if (input?.refresh) await schedule.afterCurrent()
     const status = await rail.status()
     // Keep the summary and its navigation targets on the same refresh.
     const {log,...snapshot} = summary(board,state?.seen || {})
@@ -173,6 +230,7 @@ export default function activate(orca) {
     snapshot.resident = shortcut.status()
     {
       const ready=rail.windows.usable(ctx.panel.id)
+      snapshot.modelBridge=!!(ready && status.capabilities?.nativePicker)
       snapshot.rows = snapshot.rows.map((row,i)=>{
         const target = resolveNavigationTarget(board.rows[i],null,ready)
         return {...row,jump:!!target,target:target?.kind || null}
@@ -187,7 +245,7 @@ export default function activate(orca) {
     const description = await taskDescription(row)
     const ready=rail.windows.usable(ctx.panel.id)
     const target=child=>resolveNavigationTarget(row,child,ready)
-    return {lane:row.lane,...description,criteria:row.criteria || '',
+    return {lane:row.lane,roundId:row.roundId ?? null,...description,criteria:row.criteria || '',
       urls:row.urls || [],images:imageInfo(row.question),askedAt:row.question?.askedAt || null,
       event:row.question?.event || null,actor:row.question?.actor?.kind || null,
       hasHistory:row.host==='local' && !!row.uid && !row.question?.event,
@@ -222,27 +280,35 @@ export default function activate(orca) {
   })
   orca.panels.handle('jumpResult',input=>navigation.result(input.ticket))
   orca.panels.handle('mark',mark)
-  orca.panels.handle('reply',async input=>{
+  orca.panels.handle('reply',async (input,ctx)=>{
     if (board.problems.length || Date.now()-board.at>90000) throw new Error('数据不完整，请先刷新')
     const task = find(input)
     try {
-      return await reply(task,input)
+      return await reply(task,input,ctx.panel)
     } finally {
       void reply.receipts(task).then(receipts=>{
         const key = String(input.choice?.index ?? 'manual')
         if (!input.answers && !receipts[key]) return
         const state = input.answers ? {receipts} : {key,status:receipts[key]}
-        orca.panels.post('reply-state',{id:task.id,at:task.at,revision:task.question?.revision || null,...state})
+        orca.panels.post('reply-state',{id:task.id,at:task.at,roundId:task.roundId ?? null,revision:task.question?.revision || null,...state})
       }).catch(()=>console.warn('答复状态同步失败'))
       // A collection begun before submission may still contain the old question.
-      void Promise.resolve(refreshing).then(refresh)
+      void schedule.afterCurrent()
     }
   })
+  orca.panels.handle('visibility',(visible,ctx)=>{
+    schedule.visibility(ctx.panel.id,visible===true)
+    return true
+  })
+  orca.events.on('agent.status.changed',()=>schedule.signal())
+  orca.events.on('workspace.changed',()=>{
+    workspaceChanged = true
+    schedule.signal()
+  })
   void refresh()
-  setInterval(refresh,30000).unref()
 }
 
-export function registerBridgeHello(orca,rail,navigation,getBoard) {
+export function registerBridgeHello(orca,rail,navigation,getBoard,bridge) {
   orca.panels.handle('bridgeHello',async(input,ctx)=>{
     if(!input?.generation) return {}
     const wasReady=rail.windows.usable(ctx.panel.id)
@@ -251,7 +317,8 @@ export function registerBridgeHello(orca,rail,navigation,getBoard) {
     if(!ready || !status.active || input.generation!==status.bridgeGen) return {}
     const board=getBoard()
     if(!wasReady && board) orca.panels.post('updated',{at:board.at},{panel:ctx.panel.id})
-    return {token:navigation.pulse(),readSync:status.capabilities?.readSync}
+    const models=status.capabilities?.nativePicker && bridge?.claim(ctx.panel,input.generation)
+    return {token:navigation.pulse(),readSync:status.capabilities?.readSync,...models?.length && {models}}
   })
 }
 

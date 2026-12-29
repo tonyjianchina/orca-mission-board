@@ -164,7 +164,7 @@ class CombinedGrant(Fixture):
         def upgrade(**changes):
             return action(self.ctrl,'enable',old['hash'],{**options,**changes},
                           check=lambda b,_:(self.data,dict(bridgeGen=self.gen,
-                              capabilities=dict(navigationBridge=True,ownerWindow=True))))
+                              capabilities=dict(navigationBridge=True,ownerWindow=True,nativePicker=True))))
         for patch in (dict(generation=-1),dict(clearDisabled=True),dict(confirm=False)):
             with self.assertRaises(Incompatible):
                 upgrade(**patch)
@@ -190,6 +190,40 @@ class CombinedGrant(Fixture):
         self.assertEqual(self.ctrl.consent()['lastAppliedBuild'],b.build())
         action(self.ctrl,'revoke-revert',after['hash'])
         fixture(self.app,'1.4.329')
+        self.assertFalse(action(self.ctrl,'coordinate')['forward'])
+
+    def test_upgrade_needs_current_consent_and_keeps_its_scope(self):
+        first=self.enable()
+        before=self.ctrl.consent()
+        options=dict(self.options,generation=first['generation'],upgrade=True)
+        def upgraded(b,_):
+            return self.data,dict(bridgeGen=self.gen,capabilities=dict(navigationBridge=True,ownerWindow=True,nativePicker=True))
+        def apply(check=upgraded,**changes):
+            return action(self.ctrl,'enable',first['hash'],dict(options,**changes),check=check)
+        for invalid in [dict(clearDisabled=True),dict(generation=0),dict(confirm=False)]:
+            with self.assertRaises(Incompatible):
+                apply(**invalid)
+        with self.assertRaises(Incompatible):
+            apply(check=self.check)
+        installed=apply()
+        self.assertTrue(installed['capabilities']['nativePicker'])
+        self.assertEqual(self.ctrl.consent(),before)
+        with self.assertRaises(Incompatible):
+            apply()
+
+    def test_new_agent_permission_requires_a_fresh_recovery_grant(self):
+        first=self.enable()
+        self.plugin.update(pluginVersion='1.7.0',pluginContentHash='new',capabilityHash='agent-read')
+        paused=action(self.ctrl,'coordinate')
+        self.assertEqual(paused['pausedReason'],'policy changed')
+        self.assertFalse(paused['forward'])
+        self.assertTrue(paused['active'])
+        choice=dict(confirm=True,generation=first['generation'],version=self.b.version,appAsarHash=self.b.asar)
+        renewed=action(self.ctrl,'grant',first['hash'],choice)
+        self.assertFalse(renewed['pausedReason'])
+        self.assertGreater(renewed['generation'],first['generation'])
+        self.assertEqual(self.ctrl.consent()['capabilityHash'],'agent-read')
+        self.assertEqual(action(self.ctrl,'revoke')['scope'],'revoked')
         self.assertFalse(action(self.ctrl,'coordinate')['forward'])
 
     def test_single_build_remains_single(self):

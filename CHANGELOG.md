@@ -1,4 +1,14 @@
-# v1.6.3 (unreleased)
+# v1.7.0
+
+- Keep Previous, Next and the arrow keys available when a completed task changes or its details fail to load. Reload an updated result in place without losing your reading order.
+- Keep a result read across title and timestamp changes. Return active tasks to their current column and flag new completions separately.
+- Open Orca’s native model picker from the reply sidebar on compatible builds. Search models and agents, adjust reasoning and Fast mode, and keep the current draft. Stage or cancel a different agent for the next message. Require a separate confirmation for Bot Home defaults.
+- Reuse the optional exact navigation integration and keep ordinary replies available in basic mode. On the same Orca version, update the integration explicitly from **Shortcut & diagnostics** and reload the window. The update preserves recovery settings and changes the renderer, which invalidates strict application signature verification.
+- Follow Orca’s Bot folders and pinned order. Search and collapse folders, and distinguish Bots with identical names on the same host.
+- Refresh on agent and workspace events. Poll visible panels more often, reuse recent task data and slow down when hidden or after failures. This version requests `agent:read` for status events.
+- Keep cross-window navigation during bridge updates. Offer model selection on supported builds and keep ordinary replies on Orca 1.4.324.
+
+## Included from v1.6.3
 
 - Route Original chat to the existing Orca window when the workspace or chat tab has been opened separately. Check the host and session before switching windows.
 - Select the chat by its desktop tab ID on Orca 1.4.324, including when the board is the active editor in the destination window.
@@ -7,7 +17,7 @@
 - Keep the button available when the App Rail exposes a label or a workspace toggle below the free slot. Overlapping controls still hide the button.
 - Give the independent button its own macOS application name, **Mission Board Button**, and a stable accessibility identifier so assistive tools can locate it.
 
-# v1.6.2 (unreleased)
+## Included from v1.6.2
 
 - The primary exact navigation button now enables navigation and automatic recovery on this Mac in one step. Recovery applies to compatible Orca 1.4.x upgrades. The separate one-build option remains available.
 - Save the recovery choice only after installation passes verification. Plugin installation alone leaves Orca.app unchanged. Existing one-build choices and revocations remain in effect.

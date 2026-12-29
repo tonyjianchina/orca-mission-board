@@ -20,11 +20,11 @@ function isBoardWorkspace(workspace) {
 }
 
 // No shell, user-provided command names or caller-selected host flags.
-export function cli(host, args) {
+export function cli(host, args, timeout=9000) {
   const flags = host ? ['--environment', host] : []
   return new Promise((resolve, reject) => {
     execFile(binary, [...args, ...flags, '--json'], {
-      timeout: 9000, maxBuffer: 12 * 1024 * 1024
+      timeout, maxBuffer: 12 * 1024 * 1024
     }, (error, out, err) => {
       let reply
       try { reply = JSON.parse(out || err) } catch { /* only return safe diagnostics */ }
@@ -165,7 +165,11 @@ export function expandDetail(detail, full) {
 export function collector(orca, run = cli) {
   const cache = new Map()
   const enqueue = pool(3)
-  return async function collect() {
+  return async function collect({quick=false,reloadDirectory=false}={}) {
+    // A routine foreground tick needs live agent states, not a fan-out to
+    // every Bot. Events, manual refresh and post-reply reads bypass this TTL.
+    const taskTTL = quick ? 12000 : 0
+    const directoryTTL = reloadDirectory ? 0 : 60000
     const problems = []
     const used = new Set()
     async function read(key, label, fetch, ttl = 0) {
@@ -182,7 +186,7 @@ export function collector(orca, run = cli) {
       }
     }
     const [machines, spaces] = await Promise.all([
-      read('hosts', '主机目录', async () => required(await run(null, ['host','list']), 'hosts')),
+      read('hosts', '主机目录', async () => required(await run(null, ['host','list']), 'hosts'),taskTTL),
       read('workspace', '本机工作区', async () =>
         required(await orca.host.call('workspace.list', {includeStatus:true}), 'workspaces'))
     ])
@@ -193,13 +197,15 @@ export function collector(orca, run = cli) {
           const name = typeof m.machineName === 'string' ? m.machineName.trim() : ''
           return {id:m.id, name:name || fallback}
         }
-        try {
-          const status = await run(m.id, ['host','name'])
-          const name = typeof status?.machineName === 'string' ? status.machineName.trim() : ''
-          return {id:m.id, name:name || fallback}
-        } catch {
-          return {id:m.id, name:fallback}
-        }
+        const name = await read(m.id+'/name','主机名称',async ()=>{
+          try {
+            const status = await run(m.id, ['host','name'])
+            return typeof status?.machineName === 'string' ? status.machineName.trim() : ''
+          } catch {
+            return ''
+          }
+        },taskTTL)
+        return {id:m.id, name:name || fallback}
       }))
     if (!hosts.some(h => h.id === 'local')) hosts.unshift({id:'local', name:localHost})
 
@@ -209,29 +215,29 @@ export function collector(orca, run = cli) {
       const load = (part, label, fn, ttl) => read(id + '/' + part, host.name + ' · ' + label, fn, ttl)
       const list = async (key, ...args) => required(await query(...args), key)
       const [bots, agents, trees, projects, workers] = await Promise.all([
-        load('bots', 'Bot 目录', async () => (await list('bots','bot','list')).filter(b => !b.server), 60000),
+        load('bots', 'Bot 目录', async () => (await list('bots','bot','list')).filter(b => !b.server), directoryTTL),
         load('agents', 'Agent', () => list('agents','agent','list')),
-        load('trees', '项目工作区', () => list('worktrees','worktree','list','--limit','500'), 60000),
-        id === 'local' ? [] : load('projects','项目', () => list('projects','project','list'), 60000),
+        load('trees', '项目工作区', () => list('worktrees','worktree','list','--limit','500'), directoryTTL),
+        id === 'local' ? [] : load('projects','项目', () => list('projects','project','list'), directoryTTL),
         load('workers', '派发关联', async () => {
           const rows = await pages(tail => query('orchestration','worker-list','--full','--limit','100',...tail),'workers')
           return rows.map(w => ({dispatch:w.dispatchId, endpoint:w.resource?.endpointIncarnation}))
-        })
+        },taskTTL)
       ])
       const groups = await Promise.all(bots.map(async bot => {
         const getItems = (closed) => pages(tail => query('bot','item','list','--bot',bot.id,
           ...(closed ? ['--status','done','--limit','16'] : ['--limit','100']),...tail),
           'items', page => closed && page.some(i => i.lastActivityAt < Date.now() - day))
         const [open, done] = await Promise.all([
-          load(bot.id, bot.name, () => getItems(false)),
-          load(bot.id + '/done', bot.name + ' 完成记录', () => getItems(true))
+          load('items/'+bot.id, bot.name, () => getItems(false),taskTTL),
+          load('items/'+bot.id + '/done', bot.name + ' 完成记录', () => getItems(true),taskTTL)
         ])
         return [...done, ...open]
       }))
       const items = groups.flat()
       const [chats,times] = await Promise.all([
-        chatSubjects(query,bots,agents,items,workers),
-        scheduleTimes(query,items)
+        load('chatSubjects','会话标题',()=>chatSubjects(query,bots,agents,items,workers),taskTTL),
+        load('scheduleTimes','排期',()=>scheduleTimes(query,items),taskTTL)
       ])
       const hostSpaces = spaces.filter(s => (s.hostId || 'local') === id || s.hostId === 'runtime:' + id)
       const hiddenSpaces = hostSpaces.filter(isBoardWorkspace).map(s=>({...s, hidden:true}))
