@@ -230,7 +230,7 @@ function hostRows(source, now, retained) {
       title:space.name, owner:space.project || space.name, source:'project',
       jump:space.jump, detail:[space.name,space.branch].filter(Boolean).join('\n')})
   }
-  return {rows:result, workspaces:indexed}
+  return {rows:result, workspaces:indexed, bots}
 }
 
 function compareRows(a,b) {
@@ -246,9 +246,13 @@ function compareRows(a,b) {
 function archivedJump(old, feed) {
   // The original host can resolve a closed session without a workspace hint.
   const prefix = old.host+'/agent/'
-  if (old.source==='project' && old.id.startsWith(prefix)) {
+  if (['project','bot'].includes(old.source) && old.id.startsWith(prefix)) {
     const session = old.id.slice(prefix.length)
     if (/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(session)) {
+      if (old.source==='bot') {
+        const owners = feed?.bots.filter(bot=>bot.name===old.owner) || []
+        if (owners.length===1 && owners[0].id) return {kind:'chat',bot:owners[0].id,session}
+      }
       return {kind:'session',session}
     }
   }

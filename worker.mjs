@@ -157,6 +157,11 @@ export default function activate(orca) {
     if (!input.tickets && (['session','chat'].includes(dest?.kind) || task.host!=='local')) {
       throw new Error('看板已更新，请按 ⌘R 重新加载 Orca 窗口')
     }
+    // Prefer the originating window. Without a renderer bridge, let Orca
+    // reopen this exact Bot chat on the host that owns it.
+    if (task.archived && dest?.kind==='chat' && navigation.connected()) {
+      return navigation.open(task.host,dest,ctx.panel)
+    }
     return navigate(orca,task,input.child,undefined,(host,target)=>navigation.open(host,target,ctx.panel))
   })
   orca.panels.handle('jumpResult',input=>navigation.result(input.ticket))
