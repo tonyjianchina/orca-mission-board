@@ -43,7 +43,38 @@ static void checkToolbar(void) {
     assert(CGRectIsNull(availableSlot(rail,items,count-1)));
 }
 
+static void checkWindowHits(void) {
+    CGRect slot=CGRectMake(6,419,28,28);
+    __block int probes=0;
+    // Only a click going to the exact main window can clear an overlap.
+    assert(reachesHost(slot,982,71,0,^NSInteger(CGPoint p,NSInteger below) {
+        assert(!below && CGRectContainsPoint(CGRectMake(6,535,28,28),p));
+        ++probes;
+        return 71;
+    }));
+    assert(probes==5);
+    assert(reachesHost(slot,982,71,99,^NSInteger(CGPoint p,NSInteger below) {
+        return below==99 ? 71 : 99;
+    }));
+    // A window above or below the button, a corner hit, and missing IDs all fail.
+    assert(!reachesHost(slot,982,71,99,^NSInteger(CGPoint p,NSInteger below) {
+        return below==99 ? 71 : 80;
+    }));
+    assert(!reachesHost(slot,982,71,99,^NSInteger(CGPoint p,NSInteger below) {
+        return below==99 ? 80 : 99;
+    }));
+    assert(!reachesHost(slot,982,71,0,^NSInteger(CGPoint p,NSInteger below) {
+        return p.x>33 && p.y>562 ? 70 : 71;
+    }));
+    assert(!reachesHost(slot,982,0,0,^NSInteger(CGPoint p,NSInteger below) { return 0; }));
+    CGRect edge=CGRectMake(-10,100,0.4,0.6);
+    assert(reachesHost(edge,982,71,0,^NSInteger(CGPoint p,NSInteger below) {
+        return CGRectContainsPoint(screenToPanel(edge,982),p) ? 71 : 0;
+    }));
+}
+
 int main(void) {
+    checkWindowHits();
     @autoreleasepool { checkToolbar(); }
     CGRect rail = CGRectMake(-227,-1044,40,1020);
     CGRect a = CGRectMake(-221,-910,28,28);

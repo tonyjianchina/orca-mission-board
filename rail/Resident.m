@@ -94,7 +94,9 @@ static id findToolbar(id node,CGRect window,int depth,int *budget) {
     return nil;
 }
 
-static BOOL windowClear(pid_t pid,CGRect window,CGRect target,NSString **why) {
+static BOOL windowClear(pid_t pid,CGRect window,CGRect target,NSInteger panel,NSString **why) {
+    CGRect overlaps[8];
+    size_t count=0;
     // Front to back, ending at this exact window. No image or title is read.
     NSArray *ordered=CFBridgingRelease(CGWindowListCopyWindowInfo(
         kCGWindowListOptionOnScreenOnly|kCGWindowListExcludeDesktopElements,kCGNullWindowID));
@@ -104,11 +106,31 @@ static BOOL windowClear(pid_t pid,CGRect window,CGRect target,NSString **why) {
         CGRect rect;
         if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)row[(id)kCGWindowBounds],&rect)) return NO;
         int layer=[row[(id)kCGWindowLayer] intValue];
-        if (owner==pid && layer==0 && sameRect(rect,window)) return YES;
+        if (owner==pid && layer==0 && sameRect(rect,window)) {
+            if (!count) return YES;
+            NSInteger host=[row[(id)kCGWindowNumber] integerValue];
+            CGFloat height=NSScreen.screens.firstObject.frame.size.height;
+            for (size_t i=0;i<count;++i) {
+                if (!reachesHost(overlaps[i],height,host,panel,^NSInteger(CGPoint p,NSInteger below) {
+                    return [NSWindow windowNumberAtPoint:p belowWindowWithWindowNumber:below];
+                })) {
+                    *why=@"covered";
+                    return NO;
+                }
+            }
+            return YES; // Toolbar, modal and system AX checks still apply.
+        }
         // Some system surfaces cover the entire display but pass pointer events
         // through. For those we also require the system hit test below.
         if (layer>=0 && CGRectIntersectsRect(target,rect) &&
             (owner==pid || layer<=NSNormalWindowLevel+1 || !CGRectContainsRect(rect,window))) {
+            // For ordinary external windows only, verify each intersection
+            // against the focused window once its number is known.
+            if (owner>0 && owner!=pid && layer<=NSNormalWindowLevel+1 &&
+                count<sizeof(overlaps)/sizeof(overlaps[0])) {
+                overlaps[count++]=CGRectIntersection(target,rect);
+                continue;
+            }
             // Only classify the occluder. Never expose window titles, IDs or frames.
             *why=owner==pid ? (layer==0 ? @"hostWindow" : @"hostPanel") :
                 layer>NSNormalWindowLevel+1 ? @"floating" : @"covered";
@@ -356,7 +378,8 @@ static void changed(AXObserverRef observer,AXUIElementRef node,CFStringRef flag,
     }
     if (expanded) { *why=@"menu"; return CGRectNull; }
     *why=@"checking";
-    if (!windowClear(self.pid,frame,slot,why)) return CGRectNull;
+    NSInteger panelNumber=self.panel.visible ? self.panel.windowNumber : 0;
+    if (!windowClear(self.pid,frame,slot,panelNumber,why)) return CGRectNull;
     if (hasModal(self.app,window)) { *why=@"modal"; return CGRectNull; }
     if (!hitClear(self.app,self.toolbar,slot,why)) return CGRectNull;
     if (NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier!=self.pid) return CGRectNull;
