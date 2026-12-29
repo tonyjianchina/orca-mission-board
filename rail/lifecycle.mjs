@@ -162,12 +162,39 @@ export function targetDigestCache(stat=statSync,read=readFileSync,now=()=>perfor
   }
 }
 
-export function railController(execute=runRail,notify=()=>{}) {
+// The installer replaces these files. Editing the rail itself must not wake
+// recovery. Only the locked Python coordinator decides whether a build is newer.
+function buildStamp() {
+  try {
+    return ['Info.plist','Resources/app.asar'].map(file=>{
+      const {dev,ino,size,mtimeNs}=statSync(join('/Applications/Orca.app/Contents',file),{bigint:true})
+      return [dev,ino,size,mtimeNs].join(':')
+    }).join('/')
+  } catch {
+    // The bundle can briefly disappear while the updater moves it into place.
+    return null
+  }
+}
+
+export function railController(execute=runRail,notify=()=>{},stamp=buildStamp) {
   const targetDigest=targetDigestCache()
   let current={active:false,state:'checking'},job,revision=0
+  let disposed=false,checking=false,timer
+  let observed,retries=0
   const failures=new Map()
   function set(info) {
     current={...info,active:info.active??info.state==='present'}
+    const watch=current.scope==='auto-heal-mac' && !current.pausedReason && !current.disabled &&
+      current.state!=='pending-recovery'
+    if(watch && !timer && !disposed) {
+      observed=stamp()
+      retries=0
+      timer=setInterval(checkUpgrade,60000)
+      timer.unref?.()
+    } else if(!watch && timer) {
+      clearInterval(timer)
+      timer=undefined
+    }
     return current
   }
   function status() {
@@ -207,25 +234,77 @@ export function railController(execute=runRail,notify=()=>{}) {
     } catch(error) {
       if(id===revision) {
         failures.set(key,Date.now()+60000)
-        set({...await execute('audit').catch(()=>({active:false})),reason:error.message})
+        const info=await execute('audit').catch(()=>({active:false,scope:current.scope,state:'needs-diagnostic'}))
+        if(id===revision) set({...info,reason:error.message})
       }
       return current
     } finally {
-      if(job===task) {job=null;notify(current)}
+      if(job===task) {
+        job=null
+        if(!disposed) notify(current)
+      }
     }
   }
-  const ready=execute('audit').then(async info=>{
-    set(info)
-    if(info.scope==='auto-heal-mac' && info.state!=='pending-recovery') {
-      const next=set(await execute('coordinate'))
-      if(next.forward && next.qualified && !next.pausedReason && !next.backoff && next.state!=='unrecognized-reconstructable')
+
+  async function coordinate(latest) {
+    checking=true
+    const id=revision
+    try {
+      const next=await execute('coordinate')
+      if(disposed || id!==revision) return
+      observed=latest
+      set(next)
+      if(timer && next.forward && next.qualified && !next.backoff && !next.error &&
+         next.state!=='unrecognized-reconstructable') {
         void work('auto')
+      } else {
+        notify(current)
+      }
+    } catch(error) {
+      if(!disposed && id===revision) {
+        observed=latest
+        set({scope:current.scope,state:'needs-diagnostic',reason:error.message})
+        notify(current)
+      }
+    } finally {
+      checking=false
     }
-  }).catch(error=>set({state:'needs-diagnostic',reason:error.message,active:false}))
+  }
+
+  function checkUpgrade() {
+    if(disposed || checking || job || !timer) return
+    const latest=stamp()
+    if(!latest) return
+    if(latest===observed) {
+      const transient=current.state==='needs-diagnostic' || (current.backoff && !current.permanent)
+      if(!transient || retries>=3) return
+      retries++
+    } else {
+      retries=0
+    }
+    void coordinate(latest)
+  }
+
+  const ready=execute('audit').then(async info=>{
+    if(disposed) return
+    set(info)
+    if(info.scope==='auto-heal-mac' && info.state!=='pending-recovery') await coordinate(observed)
+  }).catch(error=>set({scope:current.scope,state:'needs-diagnostic',reason:error.message,active:false}))
   return {
+    dispose() {
+      disposed=true
+      revision++
+      clearInterval(timer)
+      timer=undefined
+      if(job && !job.committing) {
+        job.cancelled=true
+        job.cancel?.()
+      }
+    },
     windows,status:async()=>{await ready;return status()},
     async change(input) {
       await ready
+      if(disposed) throw Error('inactive')
       const mode=input?.action
       if(mode==='cancel') {
         if(job && !job.committing) {if(job.cancel)job.cancel();else job.cancelled=true}

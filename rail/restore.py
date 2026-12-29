@@ -31,7 +31,7 @@ def audit(control,b=None):
         failure=control.read('failure')
         if failure.get('fingerprint')==fingerprint(b) and (failure.get('permanent') or
                 failure.get('retryAt',0)>time.time()):
-            status.update(backoff=True,reason=failure.get('reason'))
+            status.update(backoff=True,reason=failure.get('reason'),permanent=bool(failure.get('permanent')))
         status.update(state=b.classify(control.read('ledger')),version=b.version,electron=b.electron,
                       hash=b.hash,appAsarHash=b.asar,qualified=qualified(b),active=bool(row))
         if row:

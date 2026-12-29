@@ -11,28 +11,27 @@ import {sessionModels} from './session-model.mjs'
 import {markdownService} from './native/client.mjs'
 import {pluginKey,railController,bridgeStatus,railStatus,botBadgeStatus} from './rail/lifecycle.mjs'
 import {illustrationFor,imageChunk,imageInfo} from './attachments.mjs'
-import {createResident} from './rail/resident.mjs'
-import {nativeResident} from './rail/resident-host.mjs'
 
-let resident, scheduler
+let disposeBoard
 export async function deactivate() {
-  scheduler?.dispose()
-  await resident?.stop()
+  disposeBoard?.()
+  disposeBoard = undefined
 }
 
 export default function activate(orca) {
   const collect = collector(orca)
   let workspaceChanged = false
-  const schedule = scheduler = createRefreshScheduler(refreshBoard)
+  const schedule = createRefreshScheduler(refreshBoard)
   const refresh = () => schedule.refresh()
   let probe=0
   const rail = railController(undefined,status=>{
     orca.panels.post('rail-progress',status)
     if(!status.busy) void refresh()
   })
-  const shortcut = resident = createResident({...nativeResident(orca.storage),
-    notify:status=>orca.panels.post('resident',status)})
-  orca.panels.handle('residentChange',input=>shortcut.change(input))
+  disposeBoard = () => {
+    rail.dispose()
+    schedule.dispose()
+  }
   orca.panels.handle('railChange',async input=>{
     if(input?.action?.startsWith('revoke')) navigation.cancel()
     const status = await rail.change(input)
@@ -59,7 +58,6 @@ export default function activate(orca) {
   }
 
   async function countsFor(next) {
-    shortcut.update(next.counts,english)
     const status = await rail.status()
     return railStatus(badge(next,english),status)
   }
@@ -227,7 +225,6 @@ export default function activate(orca) {
     // Keep the summary and its navigation targets on the same refresh.
     const {log,...snapshot} = summary(board,state?.seen || {})
     snapshot.rail = status
-    snapshot.resident = shortcut.status()
     {
       const ready=rail.windows.usable(ctx.panel.id)
       snapshot.modelBridge=!!(ready && status.capabilities?.nativePicker)

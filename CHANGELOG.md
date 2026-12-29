@@ -1,3 +1,8 @@
+# v1.7.1 (unreleased)
+
+- Embed the button in Orca's activity bar alongside exact navigation. The floating helper and its Accessibility permission are retired. Users who previously enabled only that helper can activate the embedded button in **Activity bar**.
+- Check for upgrades on startup and once a minute while automatic recovery is enabled. Verify a newer compatible build before restoring the button. Save your draft and reload a window that still shows the previous interface.
+
 # v1.7.0
 
 - Keep Previous, Next and the arrow keys available when a completed task changes or its details fail to load. Reload an updated result in place without losing your reading order.
