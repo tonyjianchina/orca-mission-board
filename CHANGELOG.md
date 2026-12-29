@@ -4,6 +4,7 @@
 - Choose **Update cross-window navigation** in **Shortcut & diagnostics** to update an existing integration without changing recovery settings. Reload the window containing the board after the update.
 - Include the independent App Rail button from 1.6.1 and the recovery options from 1.6.2.
 - Keep the button available when the App Rail exposes a label or a workspace toggle below the free slot. Overlapping controls still hide the button.
+- Give the independent button its own macOS application name, **Mission Board Button**, and a stable accessibility identifier so assistive tools can locate it.
 
 # v1.6.2 (unreleased)
 

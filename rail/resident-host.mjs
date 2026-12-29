@@ -1,9 +1,9 @@
 import {spawn,execFile} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {constants} from 'node:fs'
-import {access,chmod,lstat,mkdir,mkdtemp,readFile,realpath,rename,rm} from 'node:fs/promises'
+import {access,chmod,lstat,mkdir,mkdtemp,readFile,realpath,rm,rmdir,writeFile} from 'node:fs/promises'
 import {homedir} from 'node:os'
-import {dirname,join} from 'node:path'
+import {basename,dirname,join} from 'node:path'
 import {createInterface} from 'node:readline'
 import {fileURLToPath} from 'node:url'
 import {promisify} from 'node:util'
@@ -56,36 +56,79 @@ async function fileHash(file) {
 }
 
 const cacheKey = 'residentExecutable-v1'
+const appName = 'Mission Board Button.app'
+const appFolder = name=>typeof name==='string' && /^app-[A-Za-z0-9]{6}$/.test(name)
+const program = app=>join(app,'Contents','MacOS','MissionBoardButton')
+
+async function discard(dir,receipt) {
+  if (await realpath(dir).catch(()=>null)!==dir || typeof receipt?.source!=='string' ||
+      !/^[a-f0-9]{64}$/.test(receipt.source)) return
+  if (receipt.app===undefined) {
+    // Pre-bundle versions cached a single executable named after the source.
+    await rm(join(dir,receipt.source),{force:true})
+  } else if (appFolder(receipt.app)) {
+    const parent = join(dir,receipt.app)
+    if (await realpath(parent).catch(()=>null)!==parent) return
+    await rm(join(parent,appName),{recursive:true,force:true})
+    await rmdir(parent).catch(e=>{ if (e.code!=='ENOTEMPTY') throw e })
+  }
+}
+
+export async function cleanButton(storage,dir) {
+  await discard(dir,await storage.get(cacheKey))
+  await storage.delete(cacheKey)
+}
+
+async function verify(app,plistHash) {
+  if (await fileHash(join(app,'Contents','Info.plist'))!==plistHash) fail('build')
+  const file = program(app)
+  await access(file,constants.X_OK)
+  const binary = await fileHash(file)
+  await run('/usr/bin/codesign',['--verify','--strict',app],{env,timeout:5000})
+  return binary
+}
+
 export async function executable(storage) {
   if (!pluginKey || installationKey(root)!==pluginKey || await realpath(data)!==data) fail('host')
-  for (const dir of [dirname(folder),folder,join(folder,pluginKey)]) await privateDir(dir)
+  for (const dir of [dirname(folder),folder]) await privateDir(dir)
+  return buildButton(storage,join(folder,pluginKey))
+}
+
+// Launch the binary inside a real accessory bundle. Direct spawn retains the
+// Orca parent chain, host lock and private pipes used for counts and clicks.
+export async function buildButton(storage,dir) {
+  await privateDir(dir)
   const source = join(root,'rail','Resident.m')
   const layout = join(root,'rail','Placement.h')
-  const hash = digest([process.arch,digest(await readFile(source)),digest(await readFile(layout))].join('-'))
-  const dir = join(folder,pluginKey)
-  const file = join(dir,hash)
+  const plist = await readFile(join(root,'rail','Resident.plist'))
+  const hash = digest([process.arch,digest(await readFile(source)),digest(await readFile(layout)),digest(plist)].join('-'))
   const receipt = await storage.get(cacheKey)
-  if (receipt?.source===hash) {
+  if (receipt?.source===hash && appFolder(receipt.app)) {
+    const app = join(dir,receipt.app,appName)
     try {
-      if (await fileHash(file)===receipt.binary) return file
+      if (await verify(app,digest(plist))===receipt.binary) return program(app)
     } catch { /* Rebuild from packaged sources, never run an unverified file. */ }
   }
   const {compiler,sdk} = await toolchain()
-  const staging = await mkdtemp(join(dir,'.build-'))
-  const output = join(staging,'button')
+  const parent = await mkdtemp(join(dir,'app-'))
+  const app = join(parent,appName)
+  const output = program(app)
   try {
+    await mkdir(dirname(output),{recursive:true,mode:0o700})
+    await writeFile(join(app,'Contents','Info.plist'),plist,{mode:0o600,flag:'wx'})
     await run(compiler,['-fobjc-arc','-O2','-isysroot',sdk,'-framework','Cocoa',
       '-framework','ApplicationServices',source,'-o',output],
-    {env:{...env,TMPDIR:staging},timeout:20000,maxBuffer:64000})
+    {env:{...env,TMPDIR:parent},timeout:20000,maxBuffer:64000})
+    await run('/usr/bin/codesign',['--force','--sign','-','--timestamp=none',app],{env,timeout:5000})
     await chmod(output,0o700)
-    const binary = await fileHash(output)
-    await rename(output,file)
-    await storage.set(cacheKey,{source:hash,binary})
-    if (receipt?.source!==hash && /^[a-f0-9]{64}$/.test(receipt?.source))
-      await rm(join(dir,receipt.source),{force:true}).catch(()=>{})
-    return file
-  } catch { fail('build') }
-  finally { await rm(staging,{recursive:true,force:true}) }
+    const binary = await verify(app,digest(plist))
+    await storage.set(cacheKey,{source:hash,binary,app:basename(parent)})
+  } catch {
+    await rm(parent,{recursive:true,force:true})
+    fail('build')
+  }
+  await discard(dir,receipt).catch(()=>{})
+  return output
 }
 
 export async function localPid(runLocal=cli) {
@@ -109,11 +152,7 @@ export function nativeResident(storage) {
     open:openBound,
     async clean() {
       if (!pluginKey || installationKey(root)!==pluginKey) return
-      const dir = join(folder,pluginKey)
-      const receipt = await storage.get(cacheKey)
-      if (await realpath(dir).catch(()=>null)===dir && /^[a-f0-9]{64}$/.test(receipt?.source))
-        await rm(join(dir,receipt.source),{force:true})
-      await storage.delete(cacheKey)
+      await cleanButton(storage,join(folder,pluginKey))
     },
     async launch({event,exit}) {
       if (process.platform!=='darwin' || !pluginKey || installationKey(root)!==pluginKey) fail('host')

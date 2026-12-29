@@ -454,9 +454,14 @@ static void changed(AXObserverRef observer,AXUIElementRef node,CFStringRef flag,
     self.buffer=[NSMutableData data];
     self.candidate=CGRectNull;
     self.panel=makePanel();
+    self.panel.title=@"Mission Board Button";
+    self.panel.accessibilityElement=YES;
+    self.panel.accessibilityIdentifier=@"mission-board.panel";
     self.tip=makePanel();
     self.tip.ignoresMouseEvents=YES;
+    self.tip.accessibilityElement=NO;
     self.button=[[RailButton alloc] initWithFrame:self.panel.contentView.bounds];
+    self.button.accessibilityIdentifier=@"mission-board.open";
     self.button.bordered=NO;
     self.button.title=@"";
     self.button.target=self;

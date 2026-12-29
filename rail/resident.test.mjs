@@ -1,12 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
-import {mkdtemp,rm} from 'node:fs/promises'
+import {mkdtemp,readFile,readdir,realpath,rm,stat,symlink,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
-import {join} from 'node:path'
+import {basename,dirname,join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {createResident} from './resident.mjs'
-import {openBound} from './resident-host.mjs'
+import {buildButton,cleanButton,openBound} from './resident-host.mjs'
 
 function setup(t) {
   const settings = new Map()
@@ -152,5 +152,48 @@ test('编译 macOS 组件，测量相邻空位、短窗口、缩放和负坐标'
     execFileSync('/usr/bin/xcrun',['--sdk','macosx','clang','-fobjc-arc','-Wall','-Werror',
       '-framework','Cocoa','-framework','ApplicationServices',name+'.m','-o',output],{cwd,timeout:30000})
     if (name==='placement-test') execFileSync(output,[],{timeout:5000})
+  }
+})
+
+test('独立图标以有名称的辅助应用运行，升级旧缓存并在元数据或程序损坏时重建', {skip:process.platform!=='darwin'},async t=>{
+  const dir=await mkdtemp(join(await realpath(tmpdir()),'board-button-'))
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  const key='residentExecutable-v1',old='a'.repeat(64)
+  const storage=new Map([[key,{source:old,binary:old}]])
+  await writeFile(join(dir,old),'legacy')
+  const file=await buildButton(storage,dir)
+  await assert.rejects(stat(join(dir,old)),{code:'ENOENT'})
+  const contents=dirname(dirname(file)),plist=join(contents,'Info.plist')
+  const info=JSON.parse(execFileSync('/usr/bin/plutil',['-convert','json','-o','-',plist]))
+  assert.equal(info.CFBundleIdentifier,'io.github.tonyjianchina.mission-board.resident')
+  assert.equal(info.CFBundlePackageType,'APPL')
+  assert.equal(info.LSUIElement,true)
+  assert.equal(info.CFBundleExecutable,basename(file))
+  assert.equal(basename(dirname(contents)),info.CFBundleName+'.app')
+  assert.equal((await stat(file)).mode&0o777,0o700)
+  assert.equal(await buildButton(storage,dir),file)
+  await writeFile(plist,'damaged')
+  const next=await buildButton(storage,dir)
+  assert.notEqual(next,file)
+  await assert.rejects(stat(file),{code:'ENOENT'})
+  await writeFile(next,'damaged')
+  const last=await buildButton(storage,dir)
+  assert.notEqual(last,next)
+  assert.equal(last,await buildButton(storage,dir))
+  await cleanButton(storage,dir)
+  assert.equal(storage.size,0)
+  assert.deepEqual(await readdir(dir),[])
+})
+
+test('清理常驻图标时不跟随缓存目录链接，拒绝越界路径',async t=>{
+  const dir=await mkdtemp(join(await realpath(tmpdir()),'board-clean-'))
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  const keep=join(dir,'Mission Board Button.app')
+  await writeFile(keep,'keep')
+  await symlink(dir,join(dir,'app-abcdef'))
+  for (const app of ['app-abcdef','.', 'app-abcdef/..']) {
+    const storage=new Map([['residentExecutable-v1',{source:'b'.repeat(64),app}]])
+    await cleanButton(storage,dir)
+    assert.equal(await readFile(keep,'utf8'),'keep')
   }
 })
