@@ -43,6 +43,8 @@ class MacClone(unittest.TestCase):
             self.assertTrue(installed['active'])
             self.assertTrue(installed['capabilities']['ownerWindow'])
             self.assertEqual(installed['capabilities']['nativePicker'],source.version=='1.4.326')
+            self.assertTrue(installed['capabilities']['readSync'],installed['capabilities'])
+            self.assertIsNone(installed['capabilities']['readSyncReason'])
             self.assertEqual(installed['staleAtCommit'],['editor'])
             evidence=json.loads((HERE/'qualified-runtimes.json').read_bytes())
             # One runtime can cover multiple verified builds and grouping preferences.

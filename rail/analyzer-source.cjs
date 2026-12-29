@@ -4,6 +4,7 @@ const path = require('node:path')
 const vm = require('node:vm')
 const assert = require('node:assert/strict')
 const acorn = require('acorn')
+const {nativeSlices}=require('./read-contract.cjs')
 const scope = require('eslint-scope')
 const parse = code=>acorn.parse(code,{ecmaVersion:'latest',sourceType:'module',ranges:true})
 const analyze = ast=>scope.analyze(ast,{ecmaVersion:2022,sourceType:'module',fallback:'iteration'})
@@ -122,8 +123,7 @@ function discover(base,paths,read,version) {
     result.store=imported(app,provider,'ct')
     result.host=imported(app,provider,'VW')
     const focus=app.body.find(n=>n.source?.value===provider)?.specifiers.find(s=>s.imported.name==='Sj')
-    if (focus && uses(focus.local.name,a=>a.length===1 && prop(a[0])==='id') && ['agentStatusByPaneKey','unreadAgentCompletionPanes','acknowledgedAgentsByPaneKey','manuallyUnreadTurnsByPaneKey']
-      .every(k=>read(provider).includes(k))) result.focus=focus.local.name
+    if (focus && uses(focus.local.name,a=>a.length===1 && prop(a[0])==='id')) result.focus=focus.local.name
   } else {
     const file=chunk('structured-agent-session-tab-activation')
     const tab=parse(read(file)), tl=links(tab)
@@ -155,6 +155,8 @@ function discover(base,paths,read,version) {
   assert(nodes(app,'MemberExpression').some(n=>['activeWorktreeId','unifiedTabsByWorktree'].includes(prop(n)) &&
     prop(n.object?.callee)==='getState' && appLinks.refs.get(n.object.callee.object)===appLinks.top.get(result.store)),'store fields')
   const providerAst=parse(read(provider))
+  const storeExport=appLinks.top.get(result.store).defs[0].node.imported.name
+  result.readProvider={file:provider,storeExport}
   const maps=nodes(providerAst,'Property').filter(p=>key(p)==='latestSessionTabsSnapshotByWorktree')
   if (maps.length) {
     const name=direct(providerAst,one(maps,'frame cursor').value.body.name)
@@ -256,6 +258,6 @@ async function main(c) {
   assert.deepEqual(b,a,'static graph changed')
   return {...scope,edges:b.edges.length,files:b.exports.map(e=>e[0])}
 }
-module.exports={discover,audit,graph,nativePicker}
+module.exports={discover,audit,graph,nativePicker,nativeSlices}
 if(require.main===module && process.argv[2]) main(JSON.parse(fs.readFileSync(process.argv[2],'utf8')))
   .then(value=>console.log(JSON.stringify(value))).catch(e=>{console.error(e.message.slice(0,300),e.stack.split('\n').slice(-5));process.exitCode=1})

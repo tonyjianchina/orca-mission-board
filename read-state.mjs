@@ -21,23 +21,24 @@ export function readBridge() {
     }
     for (const turn of turns) {
       if (!Array.isArray(turn)) continue
-      const [key, at, start, unread] = turn
+      const [key, at, start, unread, manual=false] = turn
       const row = targets.get(key)
       if (!row || row.native.at !== at || !Number.isSafeInteger(start) || start <= 0 ||
-          !Number.isSafeInteger(at) || typeof unread !== 'boolean') continue
+          !Number.isSafeInteger(at) || typeof unread !== 'boolean' || typeof manual !== 'boolean' ||
+          (manual && !unread)) continue
       const round = rounds[row.id]
       if (round && (start<=round.floor || start<round.start)) continue
       const intent = requested.get(key)
       if (intent && intent.start === start && intent.id===row.id && intent.resultAt===row.at &&
-          intent.roundId===row.roundId && unread) {
+          intent.roundId===row.roundId && intent.manual===manual && unread) {
         acknowledge.push(key)
         continue
       }
       requested.delete(key)
       // Always compare with the durable snapshot in the worker. If a write
       // failed or the host declined an acknowledgement, the next poll heals it.
-      changes.push({row,read:!unread,start})
-      observed.set(key,{id:row.id,roundId:row.roundId,resultAt:row.at,start,at,unread,seen:now})
+      changes.push({row,read:!unread,start,manual})
+      observed.set(key,{id:row.id,roundId:row.roundId,resultAt:row.at,start,at,unread,manual,seen:now})
     }
     for (const [key,last] of observed) {
       if (!targets.has(key) || now-last.seen > 60000) observed.delete(key)
@@ -52,11 +53,21 @@ export function readBridge() {
       const last = observed.get(key)
       if (last?.unread && last.at === at && last.id === row.id && last.roundId===row.roundId &&
           last.resultAt === row.at && now-last.seen <= 30000) {
-        requested.set(key,{id:row.id,roundId:row.roundId,resultAt:row.at,at,start:last.start,expires:now+30000})
+        requested.set(key,{id:row.id,roundId:row.roundId,resultAt:row.at,at,start:last.start,manual:last.manual,expires:now+30000})
       }
     }
   }
-  return {accept,request}
+  function sync(board,state,input,status,now=Date.now()) {
+    if (!status.active || !status.capabilities?.readSync || !status.bridgeGen || input.generation!==status.bridgeGen ||
+        !board || !state || now-board.at>90000) return {changes:[],acknowledge:[]}
+    const {changes,acknowledge}=accept(board.rows,input.turns,now,state.rounds)
+    const updates=changes.filter(({row,read,start,manual})=>{
+      const round=state.rounds[row.id]
+      return start!==round.start || ((manual || !round.confirmed) && (state.seen[row.id]===row.at)!==read)
+    })
+    return {changes:updates,acknowledge}
+  }
+  return {accept,request,sync}
 }
 
 // A timestamp is still used for old readers and for validating replies.
@@ -84,6 +95,7 @@ function completion(row, prior, change, since, seenAt, archived) {
   let read = !fresh && (seenAt!==undefined || (!prior && !archived && at<since))
   if (start && start>round.floor && (!round.start || start>=round.start)) {
     round.start = start
+    if (change.manual && !change.read) delete round.confirmed
     if (!round.confirmed) read = change.read
   } else if (change && !start) {
     read = change.read

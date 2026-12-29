@@ -1,4 +1,4 @@
-"""Tier A. No QA dependencies, network access, renderer evaluation or live writes."""
+"""Tier A. No QA dependencies, network access, renderer graph evaluation or live writes."""
 import json
 import os
 from pathlib import Path
@@ -12,16 +12,16 @@ from discover import (Build, Incompatible, require, sha, companion, encode, inje
 
 HERE=Path(__file__).resolve().parent
 ANALYZER=HERE/'vendor/analyzer.cjs'
-GENERATOR='1.7.0'
+GENERATOR='1.7.1'
 RESULTS=('protocolFetchResult','reactEntryResult','navigationResult','coldStartResult')
 
 
-def qualified(b):
+def qualified(b,results=RESULTS):
     try:
         rows=json.loads((HERE/'qualified-runtimes.json').read_bytes())
         matches=[r for r in rows if r['electronVersion']==b.electron and r['generatorVersion']==GENERATOR]
         return bool(b.electron and b.version.startswith('1.4.') and int(b.version.split('.')[2])>=323 and
-                    len(matches)==1 and all(matches[0].get(k)=='pass' for k in RESULTS))
+                    len(matches)==1 and all(matches[0].get(k)=='pass' for k in results))
     except (OSError,TypeError,ValueError,KeyError,AttributeError):
         return False
 
@@ -36,12 +36,12 @@ def analyzer():
 
 def generate(b,bindings):
     args=','.join(bindings.get(k,'null') for k in ('store','workspace','host','tab','focus','frames','rpc','feed','pane'))
-    module=(HERE/'vendor'/('read.js' if bindings.get('focus') else 'bridge.js')).read_text()
+    module=(HERE/'vendor'/('read.js' if bindings.get('readSync') else 'bridge.js')).read_text()
     # Older builds get navigation only, with no picker imports or model RPCs.
     # Keep the factory arity and the unconditional React hook order stable.
     if not bindings.get('picker'):
         start=module.index('async function runModelJob(')
-        end=module.index('async function syncBoardReads(',start) if bindings.get('focus') else len(module)
+        end=module.index('async function syncBoardReads(',start) if bindings.get('readSync') else len(module)
         module=module[:start]+'async function runModelJob(){}function openModelPicker(){}'+module[end:]
     else:
         for name in ('dropdown','menu','entries'):
@@ -63,17 +63,42 @@ def generate(b,bindings):
     return raw,gen
 
 
+def read_candidate(b,bindings,probe,approved):
+    """An optional read failure must never remove navigation or the picker."""
+    reason='unqualified_runtime'
+    bindings['readSync']=False
+    if approved:
+        bindings['readSync']=True
+        try:
+            candidate,gen=generate(b,bindings)
+        except Incompatible as error:
+            if str(error)!='byte budget':
+                raise
+            reason='budget_exceeded'
+        else:
+            try:
+                result=probe(candidate)
+            except (Incompatible,subprocess.TimeoutExpired,OSError):
+                result='replay_failed'
+            if result=='pass':
+                return candidate,gen,None
+            reason='contract_mismatch' if result=='contract_mismatch' else 'replay_failed'
+    bindings['readSync']=False
+    candidate,gen=generate(b,bindings)
+    return candidate,gen,reason
+
+
 def preflight(build,progress=lambda stage:None,trial=None):
     with tempfile.TemporaryDirectory(prefix='mb-') as tmp:
         root=Path(tmp).resolve()
         clone=root/'Orca.app'
         deadline=time.monotonic()+60
         binary=clone/'Contents/MacOS/Orca'
-        def run(*args,node=False):
+        def run(*args,node=False,limit=60):
             env=dict(HOME=str(root),TMPDIR=str(root),PATH='/usr/bin:/bin')
             if node:
                 env['ELECTRON_RUN_AS_NODE']='1'
-            result=subprocess.run(args,env=env,cwd=root,timeout=max(0.01,deadline-time.monotonic()),capture_output=True)
+            result=subprocess.run(args,env=env,cwd=root,timeout=max(0.01,min(limit,deadline-time.monotonic())),capture_output=True)
             require(not result.returncode, 'preflight: '+result.stderr.decode(errors='replace')[-500:])
             return result.stdout.decode().strip()
 
@@ -113,7 +138,18 @@ def preflight(build,progress=lambda stage:None,trial=None):
         progress('bindings')
         bindings=analyze()
         options['bindings']=bindings
-        candidate,gen=generate(b,bindings)
+        progress('reads')
+        def probe(candidate):
+            provider=bindings['readProvider']
+            path=b.resolve(b.target,provider['file'])
+            companion(b.read(path),b.meta(path),path.name)
+            candidate_file=root/'read-candidate.js'
+            candidate_file.write_bytes(candidate)
+            return run(binary,HERE/'verify_reads.cjs',path,provider['storeExport'],candidate_file,
+                       node=True,limit=8)
+
+        approved=trial is not None or qualified(b,('readSyncResult',))
+        candidate,gen,reason=read_candidate(b,bindings,probe,approved)
         b.target.write_bytes(candidate)
         progress('asar')
         virtual=b.archive/'out/renderer'/b.file
@@ -143,5 +179,6 @@ for(let i=0;i<2;i++) {
         require(time.monotonic()<=deadline,'preflight timeout')
         if trial:
             trial(root,b,graph,bindings)
-        return candidate,dict(bridgeGen=gen,capabilities=dict(navigationBridge=True,ownerWindow=True,readSync=bool(bindings.get('focus')),
+        return candidate,dict(bridgeGen=gen,capabilities=dict(navigationBridge=True,ownerWindow=True,readSync=bindings['readSync'],
+            readSyncReason=reason,
             nativePicker=bool(bindings.get('picker') and bindings.get('rpc') and bindings.get('feed') and bindings.get('pane'))))

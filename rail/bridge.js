@@ -34,7 +34,7 @@ function watchBoardReads(store,plugins,pluginKey,openPicker) {
             route(plugins,pluginKey,surfaces[i],'completeModel',{token:job.token,...output})).catch(()=>{})
         if (reply?.token) void navigateBoardTask(plugins,pluginKey,reply.token,()=>!disposed)
       }
-      if (__mbFocusInput && replies.some(r=>r?.readSync) && !disposed)
+      if (__mbReadSync && replies.some(r=>r?.readSync) && !disposed)
         await syncBoardReads(store,plugins,pluginKey,()=>!disposed)
     } catch {} finally {
       busy=false

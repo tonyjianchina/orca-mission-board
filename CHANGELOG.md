@@ -2,6 +2,8 @@
 
 - Embed the button in Orca's activity bar alongside exact navigation. The floating helper and its Accessibility permission are retired. Users who previously enabled only that helper can activate the embedded button in **Activity bar**.
 - Check for upgrades on startup and once a minute while automatic recovery is enabled. Verify a newer compatible build before restoring the button. Save your draft and reload a window that still shows the previous interface.
+- Detect native read sync from its read and unread behavior rather than a fixed build list. Installation and authorized recovery verify the read replay on an isolated copy; failures fall back to board-local reads with the reason shown in diagnostics.
+- Orca 1.4.324 and 1.4.326 passed isolated read replay in both directions. Existing installations can choose **Update and check read sync**, then reload the window. Only uniquely matched local completions sync.
 
 # v1.7.0
 

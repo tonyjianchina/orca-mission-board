@@ -11,7 +11,7 @@ from unittest.mock import patch
 from fixtures import Fixture, BINDINGS, fixture, DEFAULT_LAZY
 from discover import (Build, APP, Incompatible, END, START, encode, pad, unpack, sha,
                       dependency_table, verify_entry, LEGACY_RAIL, BADGE_RAIL_324, BADGE_GROUPED_324)
-from preflight import HERE, GENERATOR, generate, qualified, analyzer, RESULTS
+from preflight import HERE, GENERATOR, generate, qualified, analyzer, RESULTS, read_candidate
 from restore import action, audit, fingerprint
 
 
@@ -123,6 +123,20 @@ class Synthetic327(Fixture):
         self.assertEqual(unpack(self.data)[0],self.b.base)
         self.assertEqual(generate(self.b,BINDINGS),(self.data,self.gen))
 
+    def test_read_fallback_preserves_navigation(self):
+        roomy=fixture(self.app,lazy=1900)
+        for result in ('contract_mismatch','replay_failed','unqualified_runtime','budget_exceeded'):
+            with self.subTest(result=result):
+                bindings=dict(BINDINGS)
+                def probe(data):
+                    self.assertIn(b'async function syncBoardReads(',data)
+                    return result
+                b=self.b if result=='budget_exceeded' else roomy
+                data,gen,reason=read_candidate(b,bindings,probe,result!='unqualified_runtime')
+                self.assertEqual(reason,result)
+                self.assertFalse(bindings['readSync'])
+                self.assertEqual((data,gen),generate(b,BINDINGS))
+
     def test_exact_budget(self):
         raw=self.data.decode()[:-len(END)].rstrip(' ')+END
         space=len(self.data)-len(raw.encode())
@@ -152,9 +166,10 @@ class Synthetic327(Fixture):
             encode(['./module!.js'],True,compact=True)
 
     def test_combined_picker_table_and_previous_format(self):
-        from discover import DEPS, DEPS_END, MIXED_END, LEGACY_EXPAND, EXPAND
+        from discover import DEPS, DEPS_END, MIXED_END, LEGACY_EXPAND, PICKER_EXPAND, EXPAND
         paths=['./native-chat-formatter.js','./agent-workspace.js','./x.css']
         line=encode(paths,True,compact=True)
+        self.assertEqual(dependency_table(line.replace(EXPAND,PICKER_EXPAND)),paths)
         self.assertIn(EXPAND,line)
         self.assertEqual(dependency_table(line),paths)
         previous=DEPS+'"native-chat-formatter|agent-!|x.css"'+LEGACY_EXPAND+MIXED_END+DEPS_END

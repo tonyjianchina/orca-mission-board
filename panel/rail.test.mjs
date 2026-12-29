@@ -67,7 +67,9 @@ test('English UI, one explicit confirmation and optional undo',async t=>{
     ['1.4.324',{},'Update cross-window navigation'],
     ['1.4.326',{},'Update cross-window navigation and model switching'],
     ['1.4.326',{ownerWindow:true},'Update to enable model switching'],
-    ['1.4.326',{nativePicker:true},'Update cross-window navigation']
+    ['1.4.326',{nativePicker:true},'Update cross-window navigation'],
+    ['1.4.326',{nativePicker:true,ownerWindow:true,readSync:false},'Update and check read sync'],
+    ['1.4.326',{nativePicker:true,ownerWindow:true},'Update and check read sync']
   ]) {
     display({...legacy,version,scope:'auto-heal-mac',capabilities:{...legacy.capabilities,...caps}})
     if (version==='1.4.324') assert.match($('railNote').textContent,/does not support model switching/)
@@ -84,9 +86,15 @@ test('English UI, one explicit confirmation and optional undo',async t=>{
   assert.equal($('railAuto').classList.contains('primary'),false)
   for (const patch of [{disabled:true},{transaction:'conflict-manual-recovery'},
     {version:'1.4.324',capabilities:{navigationBridge:true,ownerWindow:true}},
-    ...([true,false].map(nativePicker=>({capabilities:{navigationBridge:true,ownerWindow:true,nativePicker}})))]) {
+    ...([true,false].map(nativePicker=>({capabilities:{navigationBridge:true,ownerWindow:true,nativePicker,readSync:true}})))]) {
     display({...legacy,version:'1.4.326',...patch})
     assert.ok($('railOnce').hidden)
+  }
+  for (const readSyncReason of ['budget_exceeded','contract_mismatch','replay_failed','unqualified_runtime']) {
+    display({...legacy,version:'1.4.326',capabilities:{navigationBridge:true,ownerWindow:true,
+      nativePicker:true,readSync:false,readSyncReason}})
+    assert.match($('railNote').textContent,/Board-local reads/)
+    assert($('railOnce').hidden)
   }
   display({...once,qualified:false})
   assert.ok($('railConfirm').hidden && $('railOnce').hidden && $('railAuto').hidden)
