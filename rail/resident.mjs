@@ -1,7 +1,7 @@
 // This opt-in control belongs to the worker, never to Orca's installed files.
 const preference = 'residentRail-v1'
 const messages = new Set(['starting','waiting','visible','existing','permission','layout',
-  'covered','busy','host','tools','build','failed'])
+  'covered','hostWindow','hostPanel','floating','menu','modal','occupied','overlay','checking','busy','host','tools','build','failed'])
 const count = n=>Number.isSafeInteger(n) && n>=0 ? Math.min(999999,n) : 0
 
 export function createResident({storage,launch,open,clean=async()=>{},notify=()=>{}}) {
@@ -37,7 +37,7 @@ export function createResident({storage,launch,open,clean=async()=>{},notify=()=
         if (line!=='open' || opening || !child || state!=='visible') return
         opening = true
         try {
-          await open(child.pid,()=>current() && state==='visible')
+          await open(child.pid,current,()=>state==='visible')
           if (current()) child.send('done')
         } catch {
           if (current()) child.send('failed')

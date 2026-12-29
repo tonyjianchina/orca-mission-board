@@ -59,7 +59,10 @@ BINDINGS=dict(store='planet',workspace='travel',host='ownerKey',tab='selectChat'
               open='./open-existing-structured-session-N327.js',reveal='restore',inventory='inventory')
 
 
-def fixture(app,version='1.4.327',transform=lambda text:text,lazy=1150,css=0):
+DEFAULT_LAZY=1300
+
+
+def fixture(app,version='1.4.327',transform=lambda text:text,lazy=DEFAULT_LAZY,css=0):
     contents=app/'Contents'
     resources=contents/'Resources'
     root=resources/'app.asar.unpacked/out/renderer'

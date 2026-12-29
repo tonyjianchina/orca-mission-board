@@ -94,7 +94,9 @@ static id findToolbar(id node,CGRect window,int depth,int *budget) {
     return nil;
 }
 
-static BOOL windowClear(pid_t pid,CGRect window,CGRect target) {
+static BOOL windowClear(pid_t pid,CGRect window,CGRect target,NSInteger panel,NSString **why) {
+    CGRect overlaps[8];
+    size_t count=0;
     // Front to back, ending at this exact window. No image or title is read.
     NSArray *ordered=CFBridgingRelease(CGWindowListCopyWindowInfo(
         kCGWindowListOptionOnScreenOnly|kCGWindowListExcludeDesktopElements,kCGNullWindowID));
@@ -104,16 +106,41 @@ static BOOL windowClear(pid_t pid,CGRect window,CGRect target) {
         CGRect rect;
         if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)row[(id)kCGWindowBounds],&rect)) return NO;
         int layer=[row[(id)kCGWindowLayer] intValue];
-        if (owner==pid && layer==0 && sameRect(rect,window)) return YES;
+        if (owner==pid && layer==0 && sameRect(rect,window)) {
+            if (!count) return YES;
+            NSInteger host=[row[(id)kCGWindowNumber] integerValue];
+            CGFloat height=NSScreen.screens.firstObject.frame.size.height;
+            for (size_t i=0;i<count;++i) {
+                if (!reachesHost(overlaps[i],height,host,panel,^NSInteger(CGPoint p,NSInteger below) {
+                    return [NSWindow windowNumberAtPoint:p belowWindowWithWindowNumber:below];
+                })) {
+                    *why=@"covered";
+                    return NO;
+                }
+            }
+            return YES; // Toolbar, modal and system AX checks still apply.
+        }
         // Some system surfaces cover the entire display but pass pointer events
         // through. For those we also require the system hit test below.
         if (layer>=0 && CGRectIntersectsRect(target,rect) &&
-            (owner==pid || layer<=NSNormalWindowLevel+1 || !CGRectContainsRect(rect,window))) return NO;
+            (owner==pid || layer<=NSNormalWindowLevel+1 || !CGRectContainsRect(rect,window))) {
+            // For ordinary external windows only, verify each intersection
+            // against the focused window once its number is known.
+            if (owner>0 && owner!=pid && layer<=NSNormalWindowLevel+1 &&
+                count<sizeof(overlaps)/sizeof(overlaps[0])) {
+                overlaps[count++]=CGRectIntersection(target,rect);
+                continue;
+            }
+            // Only classify the occluder. Never expose window titles, IDs or frames.
+            *why=owner==pid ? (layer==0 ? @"hostWindow" : @"hostPanel") :
+                layer>NSNormalWindowLevel+1 ? @"floating" : @"covered";
+            return NO;
+        }
     }
     return NO;
 }
 
-static BOOL hitClear(id host,id toolbar,CGRect slot) {
+static BOOL hitClear(id host,id toolbar,CGRect slot,NSString **why) {
     // Check both levels. Only the process ID is read from the system hit.
     pid_t hostPid=0;
     if (AXUIElementGetPid((__bridge AXUIElementRef)host,&hostPid)) return NO;
@@ -128,14 +155,16 @@ static BOOL hitClear(id host,id toolbar,CGRect slot) {
         AXError result=AXUIElementCopyElementAtPosition((__bridge AXUIElementRef)host,
                                                       points[i].x,points[i].y,&node);
         id hit=CFBridgingRelease(node);
-        if (result!=kAXErrorSuccess || !hit || ![hit isEqual:toolbar]) return NO;
+        if (result!=kAXErrorSuccess || !hit) return NO;
+        if (![hit isEqual:toolbar]) { *why=@"occupied"; return NO; }
         AXUIElementRef top=NULL;
         result=AXUIElementCopyElementAtPosition((__bridge AXUIElementRef)system,points[i].x,points[i].y,&top);
         if (result!=kAXErrorSuccess || !top) return NO;
         pid_t owner=0;
         result=AXUIElementGetPid(top,&owner);
         CFRelease(top);
-        if (result!=kAXErrorSuccess || (owner!=hostPid && owner!=getpid())) return NO;
+        if (result!=kAXErrorSuccess) return NO;
+        if (owner!=hostPid && owner!=getpid()) { *why=@"overlay"; return NO; }
     }
     return YES;
 }
@@ -321,8 +350,8 @@ static void changed(AXObserverRef observer,AXUIElementRef node,CFStringRef flag,
         rail.origin.x>frame.origin.x+24) { self.toolbar=nil; return CGRectNull; }
     NSArray *items=attr(self.toolbar,@"AXChildren");
     if (items.count<4 || items.count>50) { self.toolbar=nil; return CGRectNull; }
-    CGRect controls[50];
-    int count=0,anchor=-1;
+    RailItem controls[50]={0};
+    size_t count=0;
     BOOL expanded=NO;
     for (id item in items) {
         NSArray *v=values(item,@[@"AXPosition",@"AXSize",@"AXRole",@"AXTitle",@"AXDescription",@"AXExpanded"]);
@@ -330,34 +359,29 @@ static void changed(AXObserverRef observer,AXUIElementRef node,CFStringRef flag,
         id role=v[2];
         CGRect box=fromValues(v);
         if ([role isEqual:@"AXGroup"] && box.size.width<=2 && box.size.height<=2) continue;
-        if (CGRectIsNull(box) || !([role isEqual:@"AXButton"] || [role isEqual:@"AXPopUpButton"])) return CGRectNull;
-        NSString *title=[v[3] isKindOfClass:NSString.class] && [v[3] length] ? v[3] : v[4];
-        if (![title isKindOfClass:NSString.class]) return CGRectNull;
+        if (CGRectIsNull(box) || ![role isKindOfClass:NSString.class]) return CGRectNull;
+        NSString *title=[v[3] isKindOfClass:NSString.class] && [v[3] length] ? v[3] :
+                        [v[4] isKindOfClass:NSString.class] ? v[4] : nil;
         if ([title hasPrefix:@"任务看板"] || [title hasPrefix:@"Mission Board"]) {
             *why=@"existing";
             return CGRectNull;
         }
-        if ([role isEqual:@"AXPopUpButton"]) {
-            if ([v[5] isEqual:@YES]) expanded=YES;
-            if (inList(title,@"Customize",@"自定义",@"自訂")) {
-                if (anchor>=0) return CGRectNull;
-                anchor=count;
-            }
-        }
-        controls[count++]=box;
+        if ([role isEqual:@"AXPopUpButton"] && [v[5] isEqual:@YES]) expanded=YES;
+        controls[count++]=(RailItem){box,role,inList(title,@"Customize",@"自定义",@"自訂")};
     }
-    if (anchor<2 || anchor>=count-1) return CGRectNull;
-    CGRect slot=nextSlot(rail,controls[anchor-2],controls[anchor-1],controls[anchor]);
+    CGRect slot=availableSlot(rail,controls,count);
     if (CGRectIsNull(slot)) return CGRectNull;
-    for (int i=0;i<count;i++) if (!isVacant(slot,controls[i])) return CGRectNull;
     id nav=attr(self.toolbar,@"AXParent");
     if (![attr(nav,@"AXSubrole") isEqual:@"AXLandmarkNavigation"]) return CGRectNull;
     for (id other in attr(nav,@"AXChildren")) {
         if (![other isEqual:self.toolbar] && !isVacant(slot,bounds(other))) return CGRectNull;
     }
-    *why=@"covered";
-    if (expanded || !windowClear(self.pid,frame,slot) || hasModal(self.app,window) ||
-        !hitClear(self.app,self.toolbar,slot)) return CGRectNull;
+    if (expanded) { *why=@"menu"; return CGRectNull; }
+    *why=@"checking";
+    NSInteger panelNumber=self.panel.visible ? self.panel.windowNumber : 0;
+    if (!windowClear(self.pid,frame,slot,panelNumber,why)) return CGRectNull;
+    if (hasModal(self.app,window)) { *why=@"modal"; return CGRectNull; }
+    if (!hitClear(self.app,self.toolbar,slot,why)) return CGRectNull;
     if (NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier!=self.pid) return CGRectNull;
     NSArray<NSScreen *> *screens=NSScreen.screens;
     CGRect panel=screenToPanel(slot,screens.firstObject.frame.size.height);
@@ -462,9 +486,14 @@ static void changed(AXObserverRef observer,AXUIElementRef node,CFStringRef flag,
     self.buffer=[NSMutableData data];
     self.candidate=CGRectNull;
     self.panel=makePanel();
+    self.panel.title=@"Mission Board Button";
+    self.panel.accessibilityElement=YES;
+    self.panel.accessibilityIdentifier=@"mission-board.panel";
     self.tip=makePanel();
     self.tip.ignoresMouseEvents=YES;
+    self.tip.accessibilityElement=NO;
     self.button=[[RailButton alloc] initWithFrame:self.panel.contentView.bounds];
+    self.button.accessibilityIdentifier=@"mission-board.open";
     self.button.bordered=NO;
     self.button.title=@"";
     self.button.target=self;

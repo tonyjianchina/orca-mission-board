@@ -1,3 +1,18 @@
+# v1.6.3 (unreleased)
+
+- Route Original chat to the existing Orca window when the workspace or chat tab has been opened separately. Check the host and session before switching windows.
+- Select the chat by its desktop tab ID on Orca 1.4.324, including when the board is the active editor in the destination window.
+- Choose **Update cross-window navigation** in **Shortcut & diagnostics** to update an existing integration without changing recovery settings. Reload the window containing the board after the update.
+- Include the independent App Rail button from 1.6.1 and the recovery options from 1.6.2.
+- Keep the button available when the App Rail exposes a label or a workspace toggle below the free slot. Overlapping controls still hide the button.
+- Give the independent button its own macOS application name, **Mission Board Button**, and a stable accessibility identifier so assistive tools can locate it.
+
+# v1.6.2 (unreleased)
+
+- The primary exact navigation button now enables navigation and automatic recovery on this Mac in one step. Recovery applies to compatible Orca 1.4.x upgrades. The separate one-build option remains available.
+- Save the recovery choice only after installation passes verification. Plugin installation alone leaves Orca.app unchanged. Existing one-build choices and revocations remain in effect.
+- Enabling exact navigation backs up and modifies a renderer script, which invalidates strict application signature verification. Choose **Revoke and restore** before uninstalling.
+
 # v1.6.1
 
 - This release brings the independent Mac App Rail button and per-window chat navigation together for users upgrading from v1.5.1.

@@ -7,8 +7,8 @@ import tempfile
 import unittest
 
 from control import Control
-from discover import APP, Build
-from preflight import HERE, qualified
+from discover import APP, BADGE_FILE_324, WORKTREE_FILE_324, Build, companion, sha
+from preflight import GENERATOR, HERE, RESULTS, qualified
 from restore import action
 
 
@@ -24,15 +24,29 @@ class MacClone(unittest.TestCase):
             subprocess.run(['/bin/cp','-cR',APP,app],check=True)
             self.assertNotEqual(app.resolve(),APP)
             lab=Control(app,root/'state',probe=lambda:dict(pluginKey='lab.mission-board',
-                pluginVersion='1.6.0',pluginContentHash='isolated',installedAt=1))
+                pluginVersion='1.6.3',pluginContentHash='isolated',installedAt=1,machineId='lab',
+                publisher='lab',sourceKind='git',sourceOrigin='repo',policyVersion=1,capabilityHash='test'))
             before=action(lab,'audit')
             self.assertFalse(before['active'])
             self.assertFalse(lab.root.exists())
-            installed=action(lab,'enable',before['hash'],dict(confirm=True,panels=['editor']))
+            installed=action(lab,'enable-auto',before['hash'],dict(confirm=True,panels=['editor'],
+                generation=before['generation'],version=before['version'],appAsarHash=before['appAsarHash']))
+            self.assertEqual(installed['scope'],'auto-heal-mac')
+            self.assertFalse(action(lab,'coordinate')['forward'])
             self.assertTrue(installed['active'])
+            self.assertTrue(installed['capabilities']['ownerWindow'])
             self.assertEqual(installed['staleAtCommit'],['editor'])
             evidence=json.loads((HERE/'qualified-runtimes.json').read_bytes())
-            row=next(r for r in evidence if r['appAsarHash']==source.asar)
+            # One runtime can cover multiple verified builds and grouping preferences.
+            matches=[r for runtime in evidence if runtime['electronVersion']==source.electron
+                     and runtime['generatorVersion']==GENERATOR
+                     for r in [runtime,*runtime.get('additionalBuilds',[])]
+                     if r['orcaVersion']==source.version and r['appAsarHash']==source.asar
+                     and r['userBaseHash']==sha(source.base)]
+            self.assertEqual(len(matches),1,'expected one loader result for the exact build and grouping')
+            row=matches[0]
+            for key in RESULTS:
+                self.assertEqual(row[key],'pass')
             self.assertEqual(installed['hash'],row['candidateDigest'])
             self.assertEqual(installed['bridgeGen'],row['bridgeGen'])
             options=dict(event=installed['installEventId'])
@@ -40,9 +54,24 @@ class MacClone(unittest.TestCase):
                 self.assertEqual(action(lab,mode,options=options)['consumed'],expected)
             self.assertTrue(action(lab,'audit')['firstLaunchConfirmed'])
             restored=action(lab,'revoke-revert',installed['hash'])
-            self.assertEqual(restored['state'],'factory')
+            self.assertEqual(restored['state'],'factory' if source.base==source.factory else 'grouped-base')
             self.assertFalse(restored['active'])
-            self.assertEqual(Build(app).raw,source.factory)
+            self.assertEqual(restored['scope'],'revoked')
+            reverted=Build(app)
+            self.assertEqual(reverted.raw,source.base)
+            self.assertEqual(reverted.factory,source.factory)
+            # Reversion keeps independent customizations. Verify they survived
+            # byte-for-byte before normalizing the disposable clone for codesign.
+            if source.version=='1.4.324':
+                for name in (BADGE_FILE_324,WORKTREE_FILE_324):
+                    path=reverted.target.with_name(name)
+                    data=path.read_bytes()
+                    self.assertEqual(data,source.target.with_name(name).read_bytes())
+                    factory=companion(data,reverted.meta(path),name)
+                    if data!=factory:
+                        path.write_bytes(factory)
+            if reverted.raw!=reverted.factory:
+                reverted.target.write_bytes(reverted.factory)
             subprocess.run(['/usr/bin/codesign','--verify','--strict',app],check=True)
             source.check()
             self.assertEqual(source.target.read_bytes(),source.raw)

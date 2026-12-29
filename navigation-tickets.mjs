@@ -73,6 +73,7 @@ export function pairedNavigation(orca,usable=()=>true) {
     results.delete(token)
     const {result,session} = settled
     if (result==='opened') return session ? '已打开原会话' : '已打开工作区'
+    if (result==='opened-owner') return '已请求切换到原会话所在窗口'
     if (result==='opened-local') return '已在本机打开原会话'
     throw new Error(Object.hasOwn(errors,result) ? errors[result] : errors.failed)
   }

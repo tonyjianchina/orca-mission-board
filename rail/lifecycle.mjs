@@ -238,16 +238,23 @@ export function railController(execute=runRail,notify=()=>{}) {
         return set(info)
       }
       const revoke=['revoke','revoke-revert'].includes(mode)
-      if(input?.confirm!==true || !['enable','grant','revert','revoke','revoke-revert','recover'].includes(mode) ||
+      const upgrade=mode==='upgrade'
+      const enabling=mode==='enable' || mode==='enable-auto'
+      const granting=mode==='enable-auto' || mode==='grant'
+      if(input?.confirm!==true || !['enable','enable-auto','upgrade','grant','revert','revoke','revoke-revert','recover'].includes(mode) ||
           (!revoke && (job || (mode!=='recover' && (!current.hash || input.hash!==current.hash)))) ||
-          (mode==='enable' && (current.active || failures.get(fingerprint(current))>Date.now()))) throw Error('活动栏状态已变化，请刷新')
+          (upgrade && (!current.active || current.disabled || !current.capabilities?.navigationBridge ||
+            current.capabilities.ownerWindow || failures.get(fingerprint(current))>Date.now())) ||
+          ((granting || upgrade) && (!current.qualified || !Number.isSafeInteger(input.generation) || input.generation!==current.generation)) ||
+          (enabling && (current.active || failures.get(fingerprint(current))>Date.now()))) throw Error('活动栏状态已变化，请刷新')
       if(mode==='recover' && (current.state!=='pending-recovery'||current.transaction==='conflict-manual-recovery'))
         throw Error('活动栏状态已变化，请刷新')
       if(revoke) {
         current.active=false
         if(job && !job.committing) job.cancel?.()
       }
-      const promise=work(mode,input)
+      // Update the active integration only. Never grant recovery or clear a stop flag.
+      const promise=upgrade?work('enable',{confirm:true,generation:input.generation,upgrade:true}):work(mode,input)
       if(execute===runRail) {void promise;return current}
       return promise
     }

@@ -8,9 +8,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from fixtures import Fixture, BINDINGS, fixture
+from fixtures import Fixture, BINDINGS, fixture, DEFAULT_LAZY
 from discover import (Build, APP, Incompatible, END, START, encode, pad, unpack, sha,
-                      dependency_table, verify_entry, LEGACY_RAIL, BADGE_RAIL_324)
+                      dependency_table, verify_entry, LEGACY_RAIL, BADGE_RAIL_324, BADGE_GROUPED_324)
 from preflight import HERE, GENERATOR, generate, qualified, analyzer, RESULTS
 from restore import action, audit, fingerprint
 
@@ -129,7 +129,7 @@ class Synthetic327(Fixture):
         # signed slot size via the full table, not the padding helper alone.
         for delta in (0,1,-1):
             css=next(i for i in range(7) if (space-delta+4*i)%7==0)
-            lazy=1150-(space-delta+4*css)//7
+            lazy=DEFAULT_LAZY-(space-delta+4*css)//7
             b=fixture(self.app,lazy=lazy,css=css)
             if delta<0:
                 with self.assertRaisesRegex(Incompatible,'budget'):
@@ -207,4 +207,8 @@ class LocalReadOnly(unittest.TestCase):
         if not samples:
             self.skipTest('no historical snapshot')
         for file in samples:
-            self.assertEqual(sha(unpack(file.read_bytes())[0]),BADGE_RAIL_324[3])
+            with self.subTest(snapshot=file.parent.name):
+                base=unpack(file.read_bytes())[0]
+                self.assertIn(sha(base),(BADGE_RAIL_324[3],BADGE_GROUPED_324[3]))
+                self.assertEqual(sha(base.replace(b'preferProjectGrouping:!1',b'preferProjectGrouping:!0')),
+                                 BADGE_RAIL_324[3])

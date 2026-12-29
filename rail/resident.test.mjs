@@ -1,12 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
-import {mkdtemp,rm} from 'node:fs/promises'
+import {mkdtemp,readFile,readdir,realpath,rm,stat,symlink,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
-import {join} from 'node:path'
+import {basename,dirname,join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {createResident} from './resident.mjs'
-import {openBound} from './resident-host.mjs'
+import {buildButton,cleanButton,openBound} from './resident-host.mjs'
 
 function setup(t) {
   const settings = new Map()
@@ -67,7 +67,8 @@ test('点击仅路由到同一个已确认的本机进程和有效安装',async(
     commands.push(args)
   }
   const show = (run,key)=>run('local',['plugin','open',key])
-  const open = (fn=show)=>openBound(123,()=>current,cli,fn,'test.mission-board',()=>installed)
+  const open = (fn=show)=>openBound(123,()=>current,()=>true,{
+    runLocal:cli,show:fn,key:'test.mission-board',installed:()=>installed})
   await open()
   app.pid=124
   await assert.rejects(open(),/host/)
@@ -87,6 +88,30 @@ test('点击仅路由到同一个已确认的本机进程和有效安装',async(
   assert.deepEqual(commands,[['plugin','open','test.mission-board']])
 })
 
+test('打开编辑器触发遮挡后继续清理看板目录，停用或遮挡时禁止再次打开',async()=>{
+  let visible=true,active=true
+  const commands=[],key='test.mission-board'
+  const runLocal=async(_,args)=>{
+    if(args[0]==='status')return {target:{kind:'local'},app:{running:true,pid:7}}
+    commands.push(args)
+    if(args[0]==='plugin')visible=false
+  }
+  const show=async run=>{
+    await run('local',['plugin','open',key])
+    assert.equal(visible,false)
+    await run('local',['repo','show'])
+    await run('local',['repo','hide'])
+    await assert.rejects(run('local',['plugin','open',key]),/host/)
+    active=false
+    await assert.rejects(run('local',['repo','hide']),/host/)
+  }
+  const open=()=>openBound(7,()=>active,()=>visible,{runLocal,show,key,installed:()=>key})
+  await open()
+  active=true
+  await assert.rejects(open(),/host/)
+  assert.deepEqual(commands,[['plugin','open',key],['repo','show'],['repo','hide']])
+})
+
 test('菜单遮挡时不打开，发送到组件的状态仅包含数字，异常退出后旧请求无效',async t=>{
   const {make,children,opened}=setup(t)
   const worker=make()
@@ -95,8 +120,12 @@ test('菜单遮挡时不打开，发送到组件的状态仅包含数字，异�
   const [child]=children
   assert.deepEqual(child.sent,['stats 8 4 3 0'])
   await child.event('visible')
-  await child.event('covered')
-  await child.event('open')
+  for (const reason of ['covered','hostWindow','hostPanel','floating','menu','modal','occupied','overlay','checking']) {
+    await child.event('visible')
+    await child.event(reason)
+    assert.equal(worker.status().state,reason)
+    await child.event('open')
+  }
   worker.update({needs:-1,running:'7',unread:1e10},true)
   assert.equal(child.sent.at(-1),'stats 0 0 999999 1')
   child.exit()
@@ -152,5 +181,48 @@ test('编译 macOS 组件，测量相邻空位、短窗口、缩放和负坐标'
     execFileSync('/usr/bin/xcrun',['--sdk','macosx','clang','-fobjc-arc','-Wall','-Werror',
       '-framework','Cocoa','-framework','ApplicationServices',name+'.m','-o',output],{cwd,timeout:30000})
     if (name==='placement-test') execFileSync(output,[],{timeout:5000})
+  }
+})
+
+test('独立图标以有名称的辅助应用运行，升级旧缓存并在元数据或程序损坏时重建', {skip:process.platform!=='darwin'},async t=>{
+  const dir=await mkdtemp(join(await realpath(tmpdir()),'board-button-'))
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  const key='residentExecutable-v1',old='a'.repeat(64)
+  const storage=new Map([[key,{source:old,binary:old}]])
+  await writeFile(join(dir,old),'legacy')
+  const file=await buildButton(storage,dir)
+  await assert.rejects(stat(join(dir,old)),{code:'ENOENT'})
+  const contents=dirname(dirname(file)),plist=join(contents,'Info.plist')
+  const info=JSON.parse(execFileSync('/usr/bin/plutil',['-convert','json','-o','-',plist]))
+  assert.equal(info.CFBundleIdentifier,'io.github.tonyjianchina.mission-board.resident')
+  assert.equal(info.CFBundlePackageType,'APPL')
+  assert.equal(info.LSUIElement,true)
+  assert.equal(info.CFBundleExecutable,basename(file))
+  assert.equal(basename(dirname(contents)),info.CFBundleName+'.app')
+  assert.equal((await stat(file)).mode&0o777,0o700)
+  assert.equal(await buildButton(storage,dir),file)
+  await writeFile(plist,'damaged')
+  const next=await buildButton(storage,dir)
+  assert.notEqual(next,file)
+  await assert.rejects(stat(file),{code:'ENOENT'})
+  await writeFile(next,'damaged')
+  const last=await buildButton(storage,dir)
+  assert.notEqual(last,next)
+  assert.equal(last,await buildButton(storage,dir))
+  await cleanButton(storage,dir)
+  assert.equal(storage.size,0)
+  assert.deepEqual(await readdir(dir),[])
+})
+
+test('清理常驻图标时不跟随缓存目录链接，拒绝越界路径',async t=>{
+  const dir=await mkdtemp(join(await realpath(tmpdir()),'board-clean-'))
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  const keep=join(dir,'Mission Board Button.app')
+  await writeFile(keep,'keep')
+  await symlink(dir,join(dir,'app-abcdef'))
+  for (const app of ['app-abcdef','.', 'app-abcdef/..']) {
+    const storage=new Map([['residentExecutable-v1',{source:'b'.repeat(64),app}]])
+    await cleanButton(storage,dir)
+    assert.equal(await readFile(keep,'utf8'),'keep')
   }
 })

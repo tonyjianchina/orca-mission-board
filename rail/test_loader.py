@@ -19,7 +19,7 @@ def exercise():
     require(source.electron==version and binary.is_file(),'runtime mismatch')
     require(qualified(source) or os.environ.get('BOARD_ALLOW_UNQUALIFIED_TEST')=='1','test opt-in required')
     result=dict(electronVersion=version,generatorVersion=GENERATOR,orcaVersion=source.version,
-                appAsarHash=source.asar,**{k:'NOT_TESTED' for k in RESULTS})
+                appAsarHash=source.asar,userBaseHash=sha(source.base),**{k:'NOT_TESTED' for k in RESULTS})
 
     def trial(root,b,graph,bindings):
         require(root.resolve().is_relative_to(Path(tempfile.gettempdir()).resolve()) and

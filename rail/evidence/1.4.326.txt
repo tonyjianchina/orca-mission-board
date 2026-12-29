@@ -1,20 +1,20 @@
-2026-12-29 · Isolated Orca 1.4.326 · Electron 45.8.2 · generator 1.6.0
+2026-12-29 · Isolated Orca 1.4.326 · Electron 45.8.2 · generator 1.6.3
 python3 -B rail/test_loader.py
 Tier A 172 modules 608 edges 64 global names
-test_loader.cjs {"electron":"45.8.2","name":"App-DM-Zh-lH.js","disk":1359402,"asarStat":1359402,"asarFs":1359402,"urlBytes":1359402,"sha256":"104c6294338dcdd469047d95e6e1317709ca621b7ac503d3d66eff389c7b6dd3","diskPrefix":true,"end":"     /*mission-board:end*/"}
+test_loader.cjs {"electron":"45.8.2","name":"App-DM-Zh-lH.js","disk":1359402,"asarStat":1359402,"asarFs":1359402,"urlBytes":1359402,"sha256":"1ff722d5ac1c41aeb8882a43b4bb2f7260020978999289039097b982ed598d0c","diskPrefix":true,"end":"     /*mission-board:end*/"}
 initial Electron file protocol modules: 172
-{"electron":"45.8.2","name":"App-DM-Zh-lH.js","disk":1359402,"asarStat":1359402,"asarFs":1359402,"urlBytes":1359402,"sha256":"104c6294338dcdd469047d95e6e1317709ca621b7ac503d3d66eff389c7b6dd3","diskPrefix":true,"end":"     /*mission-board:end*/"}
+{"electron":"45.8.2","name":"App-DM-Zh-lH.js","disk":1359402,"asarStat":1359402,"asarFs":1359402,"urlBytes":1359402,"sha256":"1ff722d5ac1c41aeb8882a43b4bb2f7260020978999289039097b982ed598d0c","diskPrefix":true,"end":"     /*mission-board:end*/"}
 repeat Electron file protocol modules: 172
 test_entry.cjs Verified dependency paths: 1648
 more placement, counts, command, fallback and cleanup passed
 customize placement, counts, command, fallback and cleanup passed
 more placement, counts, command, fallback and cleanup passed
 customize placement, counts, command, fallback and cleanup passed
-Navigation passed 29 cases, 98 assertions
+Navigation passed 60 cases, 238 assertions
 test_cold_start.cjs Hidden window created
 Ready to paint
 Orca entry loaded true
 Nonblank renderer frame
-Bridge mounted a2d4c7c90b99
-COLD_START_PASS a2d4c7c90b99
-The matching Electron test host loaded the cloned Orca main and renderer with a hidden, non-focusable window and disposable E2E home. Main-process warnings included a missing keyboard helper and bundled plugin catalog in development mode. No uncaught renderer error was observed.
+Bridge mounted a23eabbf9d10
+COLD_START_PASS a23eabbf9d10
+Isolated cold start used a disposable home and a hidden window. The development host logged a missing native keyboard helper. Navigation cases use a controlled window ownership snapshot and selection receipt.

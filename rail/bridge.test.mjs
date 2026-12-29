@@ -156,7 +156,7 @@ test('all terminal responses include a bilingual message and unknown errors fail
   let claim,finish
   const panel={id:'a',surface:'editor'}
   const navigation=pairedNavigation({panels:{handle:(_,f)=>claim=f},commands:{register:(_,f)=>finish=f},host:{call:async()=>{}}})
-  for(const result of ['opened','opened-local','overridden','cancelled','gone','missing','unsupported','unreachable',
+  for(const result of ['opened','opened-local','opened-owner','overridden','cancelled','gone','missing','unsupported','unreachable',
     'ambiguous','tab-missing','timeout','unclaimed','unavailable','failed','wrong']) {
     const {ticket:token}=navigation.open('peer',{session:'S'},panel)
     claim({token},{panel})

@@ -1,16 +1,45 @@
 [
   {
     "electronVersion": "45.8.2",
-    "generatorVersion": "1.6.0",
+    "generatorVersion": "1.6.3",
     "orcaVersion": "1.4.326",
     "appAsarHash": "1a9d4658e2ba8db40317c96b1f37415639e3266be4496da7cfe397de327af52d",
+    "userBaseHash": "6c4916d684d0318127edd20fc6e5efba75dc2a299445b3090bbdea24f25f982b",
     "protocolFetchResult": "pass",
     "reactEntryResult": "pass",
     "navigationResult": "pass",
     "coldStartResult": "pass",
-    "candidateDigest": "104c6294338dcdd469047d95e6e1317709ca621b7ac503d3d66eff389c7b6dd3",
-    "bridgeGen": "a2d4c7c90b99",
+    "candidateDigest": "1ff722d5ac1c41aeb8882a43b4bb2f7260020978999289039097b982ed598d0c",
+    "bridgeGen": "a23eabbf9d10",
     "testedAt": "2026-12-29",
-    "evidence": "evidence/1.4.326.txt"
+    "evidence": "evidence/1.4.326.txt",
+    "additionalBuilds": [
+      {
+        "orcaVersion": "1.4.324",
+        "appAsarHash": "38dde609b9e31b39aabf0e9ea90f3f88eb97fd1c907c384d5b786235c1d5ac98",
+        "userBaseHash": "bd0741dfdd6d05cf9a59508a4c9175cc29ce2c318ca8c5ad867e5a8ccc54541e",
+        "protocolFetchResult": "pass",
+        "reactEntryResult": "pass",
+        "navigationResult": "pass",
+        "coldStartResult": "pass",
+        "candidateDigest": "a7ab67a1f958fcd1a76f97296b346a8358383cf36f76acd81dca693f5c88271a",
+        "bridgeGen": "6446533d5a2a",
+        "testedAt": "2026-12-29",
+        "evidence": "evidence/1.4.324.txt"
+      },
+      {
+        "orcaVersion": "1.4.324",
+        "appAsarHash": "38dde609b9e31b39aabf0e9ea90f3f88eb97fd1c907c384d5b786235c1d5ac98",
+        "userBaseHash": "2337b411ad7041c3c9d35babf2dc096aad89ded2c640672bafbe8bf6e58a436f",
+        "protocolFetchResult": "pass",
+        "reactEntryResult": "pass",
+        "navigationResult": "pass",
+        "coldStartResult": "pass",
+        "candidateDigest": "602e7174770eed691d8a272b406e99442f6d0e6b0475a68c521f8ffb08c9fbd2",
+        "bridgeGen": "6555bb67fffe",
+        "testedAt": "2026-12-29",
+        "evidence": "evidence/1.4.324.txt"
+      }
+    ]
   }
 ]

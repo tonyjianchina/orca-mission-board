@@ -45,3 +45,63 @@ test('no bridge needed for a Bot chat or owning workspace', async()=>{
     ['peer',['bot','chats','open','s','--bot','bot','--focus']]])
   assert.equal(standardTarget({kind:'session',session:'s'}),null)
 })
+
+test('combined action requires current consent, qualification and build, and runs once',async()=>{
+  const calls=[]
+  const rail=railController(async (mode,hash,options)=>{
+    if(mode==='audit') return {state:'factory',qualified:true,hash:'A',version:'1.4.326',appAsarHash:'asar',generation:2}
+    calls.push({mode,hash,options})
+    return {active:true,scope:'auto-heal-mac',hash:'B',generation:3}
+  })
+  const input={action:'enable-auto',hash:'A',generation:2,confirm:true,clearDisabled:true}
+  for(const patch of [{confirm:false},{generation:1},{generation:undefined},{hash:'B'}])
+    await assert.rejects(rail.change({...input,...patch}))
+  const results=await Promise.allSettled([rail.change(input),rail.change(input)])
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1)
+  assert.deepEqual(calls,[{mode:'enable-auto',hash:'A',options:{...input,version:'1.4.326',appAsarHash:'asar'}}])
+  assert.equal((await rail.status()).scope,'auto-heal-mac')
+  const unsupported=railController(async()=>({state:'factory',qualified:false,hash:'A',generation:2}))
+  await assert.rejects(unsupported.change(input))
+})
+
+test('startup restores only an authorized, compatible forward upgrade',async()=>{
+  for(const [scope,extra,expected] of [
+    ['revoked',{},['audit']],
+    ['auto-heal-mac',{forward:false},['audit','coordinate']],
+    ['auto-heal-mac',{qualified:false},['audit','coordinate']],
+    ['auto-heal-mac',{pausedReason:'profile conflict'},['audit','coordinate']],
+    ['auto-heal-mac',{},['audit','coordinate','auto']]
+  ]){
+    const calls=[]
+    const rail=railController(async mode=>{
+      calls.push(mode)
+      return {scope,state:'factory',hash:'x',forward:true,qualified:true,...extra}
+    })
+    await rail.status()
+    assert.deepEqual(calls,expected)
+  }
+})
+
+test('upgrading a verified earlier bridge is explicit and preserves recovery preferences',async()=>{
+  for(const scope of ['revoked','auto-heal-mac']) {
+    const calls=[]
+    const prior={active:true,state:'recorded-installed',scope,qualified:true,hash:'A',
+      capabilities:{navigationBridge:true},generation:2}
+    const rail=railController(async(mode,hash,opts)=>{
+      if(mode==='audit'||mode==='coordinate')return prior
+      calls.push(mode)
+      assert.equal(hash,'A')
+      assert.equal(opts.clearDisabled,undefined)
+      return {...prior,hash:'B',capabilities:{navigationBridge:true,ownerWindow:true}}
+    })
+    await rail.status()
+    const upgrade={action:'upgrade',confirm:true,hash:'A',generation:2}
+    for(const patch of [{generation:1},{hash:'wrong'},{action:'enable-auto'},{confirm:false}])
+      await assert.rejects(rail.change({...upgrade,...patch}))
+    assert.deepEqual(calls,[])
+    await rail.change(upgrade)
+    assert.deepEqual(calls,['enable'])
+    assert.equal((await rail.status()).scope,scope)
+    await assert.rejects(rail.change({...upgrade,hash:'B'}))
+  }
+})
