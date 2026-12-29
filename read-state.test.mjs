@@ -30,6 +30,12 @@ test('完成总数包含未读，筛选范围和连续阅读顺序独立',()=>{
   assert.equal(select(after,filter).groups[0].rows.length,2)
   assert.equal(select(after,{...filter,query:'结果 b'}).unread.length,1)
   assert.equal(select(after,initial).groups[3].rows.at(-1).id,reading[0].id)
+  const updated = summary(board,{[reading[0].id]:now})
+  updated.rows[2].at=now+1
+  updated.rows.reverse()
+  const refreshed = select(updated,filter,reading)
+  assert.deepEqual(refreshed.groups[0].rows.map(r=>r.id),reading.map(r=>r.id))
+  assert.equal(refreshed.unread.length,2)
 })
 
 test('初次接入沿用旧记录，原生未读可恢复，跨天仅保留未读摘要',()=>{

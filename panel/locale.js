@@ -154,6 +154,8 @@ const messages = {
   "请用文字回复": "Reply with text",
   "原会话已接收，等待处理": "Received, awaiting action",
   "任务已更新，请重新打开详情": "Task updated. Reopen details.",
+  "任务已更新": "Task updated",
+  "当前列表中已找不到此任务": "This task is no longer in the list.",
   "送达待核对，请查看原会话": "Check delivery in the chat",
   "提交失败，请重新打开详情核对": "Submission failed. Reopen details.",
   "任务有新的待处理内容，请重新打开详情": "New request. Reopen details.",

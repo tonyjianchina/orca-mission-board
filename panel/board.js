@@ -301,7 +301,7 @@ function renderList() {
 let renderedList
 function render() {
   if (!board) return
-  const key = JSON.stringify([board.hosts,board.rows,state,reading.map(r=>[r.id,r.at]),new Date().toDateString()])
+  const key = JSON.stringify([board.hosts,board.rows,state,reading.map(r=>r.id),new Date().toDateString()])
   if (key!==renderedList) {
     renderList()
     renderedList = key
@@ -401,6 +401,7 @@ function syncDetail() {
   const row = board.rows.find(r=>r.id===selected.id)
   // Navigation uses the current task ID. Replies and child indices belong to the loaded revision.
   syncJump(row)
+  updateReading()
   if (!detail) return
   const sameVersion = row && row.at===selected.at && row.revision===detail.revision
   const accepted = fullyReplied(detail.choices,detail.receipts)
@@ -423,7 +424,6 @@ function syncDetail() {
   const blocked = stale || !!lastError || board.problems.length>0 || Date.now()-board.at>90000
   if (!blocked && $('feedback').classList.contains('sync')) feedback('')
   const readOnly = blocked || sending || !!detail.receipts.manual
-  updateReading()
   for (const b of $('children').querySelectorAll('button')) b.disabled = stale
   $('compose').hidden = !selected.canReply || ((accepted || waiting) && !$('reply').value)
   modelControls.update(selected,detail,readOnly,board.modelBridge && !$('compose').hidden,board.at)
@@ -461,16 +461,24 @@ function syncDetail() {
       feedback(row?.lane==='needs' ? t('任务有新的待处理内容，请重新打开详情') : t('原会话已接收，任务已更新'),false,true)
       return
     }
-    feedback(stale?t('任务已更新，请重新打开详情'):t('数据不完整，请刷新后再答复'),true,true)
+    if (!stale) return feedback(t('数据不完整，请刷新后再答复'),true,true)
+    if (!row) return feedback(t('当前列表中已找不到此任务'),false,true)
     // Do not silently carry an old answer over to another chat or question.
-    if (stale && board.modelBridge && !modelControls.busy() && row?.canReply && row.sessionLink &&
-        row.sessionLink===selected.sessionLink && row.revision===detail.revision && !drafts.has(draftKey(row))) {
-      const draft=$('reply').value
-      $('feedback').append(button('review',t(draft?'重读并保留草稿':'重新读取详情'),()=>{
-        if (!board.rows.includes(row) || selected?.id!==row.id) return
-        if (draft) drafts.set(draftKey(row),draft)
-        void openDetail(row)
-      }))
+    const draft=$('reply').value
+    const canKeepDraft=board.modelBridge && row.canReply && row.sessionLink &&
+      row.sessionLink===selected.sessionLink && row.revision===detail.revision && !drafts.has(draftKey(row))
+    if (modelControls.busy() || (draft && !canKeepDraft)) return feedback(t('任务已更新，请重新打开详情'),true,true)
+    let review=$('feedback').querySelector('.review')
+    if (!review) {
+      feedback(t('任务已更新'),false,true)
+      review=el('button','review')
+      $('feedback').append(review)
+    }
+    review.textContent=t(draft?'重读并保留草稿':'重新读取详情')
+    review.onclick=()=>{
+      if (!board.rows.includes(row) || selected?.id!==row.id) return
+      if (draft) drafts.set(draftKey(row),draft)
+      void openDetail(row)
     }
   }
 }
@@ -646,6 +654,7 @@ function closeDetail(restoreFocus=true) {
   card?.removeAttribute('aria-current')
   drawerSize.cancel()
   $('drawer').hidden = true
+  $('reading').hidden = true
   modelControls.reset()
   selected = null
   detail = null
@@ -674,8 +683,8 @@ function showDetail(r,trigger) {
   if (trigger?.matches(':focus-visible')) $('close').focus({preventScroll:true})
 }
 
-async function openDetail(r,trigger,stepping=false) {
-  if (!stepping) {
+async function openDetail(r,trigger) {
+  if (!reading.some(item=>item.id===r.id)) {
     reading = r.lane==='done' && !r.read ? select(board,state).unread : []
   }
   // The same card may be opened twice while its first request is still in flight.
@@ -704,8 +713,9 @@ async function openDetail(r,trigger,stepping=false) {
   $('context').textContent = t('正在读取…')
   $('children').replaceChildren()
   $('choices').replaceChildren()
-  for (const id of ['combined','compose','background','completion','reading','progress']) $(id).hidden = true
+  for (const id of ['combined','compose','background','completion','progress']) $(id).hidden = true
   syncJump(r)
+  updateReading()
   $('reply').value = drafts.get(draftKey(r)) || ''
   showDetail(r,trigger)
   try {
@@ -788,15 +798,23 @@ async function markRead(rows,control,origin) {
 }
 
 function updateReading() {
+  if (reading.length<2) {
+    $('reading').hidden = true
+    return
+  }
+  // Keep the original order. Even an archived result that disappeared after
+  // marking it read still anchors the drawer until the reader moves on.
   const current = new Map(board.rows.filter(r=>r.lane==='done').map(r=>[r.id,r]))
-  reading = reading.filter(r=>current.get(r.id)?.at===r.at)
-  const index = reading.findIndex(r=>r.id===selected.id && r.at===selected.at)
-  $('reading').hidden = index<0 || reading.length<2
-  $('position').textContent = (index+1)+' / '+reading.length
+  const available = reading.filter(r=>r.id===selected.id || current.has(r.id))
+  const index = available.findIndex(r=>r.id===selected.id)
+  $('reading').hidden = index<0
+  if (index<0) return
+  const position = (index+1)+' / '+available.length
+  if ($('position').textContent!==position) $('position').textContent = position
   for (const [id,offset] of [['prevResult',-1],['nextResult',1]]) {
-    const row = reading[index+offset]
+    const row = current.get(available[index+offset]?.id)
     $(id).disabled = !row
-    $(id).onclick = row ? ()=>openDetail(current.get(row.id),null,true) : null
+    $(id).onclick = row ? ()=>openDetail(row) : null
   }
 }
 $('reply').oninput = ()=>{

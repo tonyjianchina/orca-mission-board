@@ -5,7 +5,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {JSDOM} from 'jsdom'
 import {summary} from '../model.mjs'
 
-test('刷新时保留未变的卡片与焦点，详情过期后仍按最新目标跳转并锁定旧回复',async t=>{
+function setupPanel(t) {
   const {window} = new JSDOM(readFileSync(new URL('./index.html',import.meta.url),'utf8'),{pretendToBeVisual:true})
   const {document,Option} = window
   const matchMedia = ()=>({matches:false,addEventListener(){}})
@@ -17,6 +17,11 @@ test('刷新时保留未变的卡片与焦点，详情过期后仍按最新目�
     for (const key of ['window','document','Option','matchMedia','ResizeObserver']) delete globalThis[key]
   })
 
+  return window
+}
+
+test('刷新时保留未变的卡片与焦点，详情过期后仍按最新目标跳转并锁定旧回复',async t=>{
+  const window=setupPanel(t)
   const host = {id:'10000000-0000-4000-8000-000000000001',name:'公司'}
   const row = {id:host.id+'/agent/a',host:host.id,lane:'done',at:Date.now(),title:'已完成',
     source:'project',owner:'看板',canReply:true,jump:{kind:'session',session:'a'}}
@@ -147,17 +152,102 @@ test('刷新时保留未变的卡片与焦点，详情过期后仍按最新目�
   assert.equal($('copySession').onclick,null)
 })
 
+test('连续阅读按任务保留顺序，更新、重读、加载失败和移出列表都不阻断切换',async t=>{
+  const window=setupPanel(t)
+  const host={id:'local',name:'本机'}
+  const now=Date.now()
+  const [a,b,c,d]=['A','B','C','D'].map((title,i)=>({
+    id:'local/agent/'+title,host:host.id,title,lane:'done',at:now-i,source:'project',owner:'看板',canReply:true
+  }))
+  let rows=[a,b,c],pending
+  const seen={},events=new Map()
+  window.orca={plugin:{
+    on:(name,fn)=>events.set(name,fn),
+    async request(name,input) {
+      if (name==='snapshot') return summary({hosts:[host],rows,at:Date.now(),problems:[]},seen)
+      if (name==='mark') for (const {id,at} of input.rows) seen[id]=at
+      if (name==='detail') {
+        if (pending) return pending.promise
+        const row=rows.find(r=>r.id===input.id)
+        return {at:row.at,lane:row.lane,revision:null,choices:[],receipts:{}}
+      }
+    }
+  }}
+  await import('./board.js?reading-test')
+  const $=id=>document.getElementById(id)
+  const refresh=()=>events.get('updated')()
+  const arrow=key=>document.body.dispatchEvent(new window.KeyboardEvent('keydown',{key,bubbles:true}))
+  function check(title,position) {
+    assert.equal($('title').textContent,title)
+    assert.equal($('reading').hidden,false)
+    assert.equal($('position').textContent,position)
+  }
+  document.querySelectorAll('.card .title')[1].click()
+  for (let i=0;i<200 && !seen[b.id];i++) await delay(5)
+  assert.equal(seen[b.id],b.at)
+  check('B','2 / 3')
+  b.at=now+1
+  c.at=now+2
+  rows=[d,c,b,a]
+  await refresh()
+  check('B','2 / 3')
+  assert.equal($('reply').readOnly,true)
+  assert.notEqual(seen[b.id],b.at)
+  const review=$('feedback').querySelector('.review')
+  review.focus()
+  await refresh()
+  assert.ok(document.activeElement===review)
+  review.click()
+  await delay(0)
+  check('B','2 / 3')
+  assert.equal(seen[b.id],b.at)
+  assert.equal($('reply').readOnly,false)
+
+  pending=Promise.withResolvers()
+  $('nextResult').click()
+  check('C','3 / 3')
+  assert.ok($('nextResult').disabled)
+  pending.reject(new Error('离线'))
+  pending=null
+  await delay(0)
+  assert.match($('context').textContent,/离线/)
+  assert.equal(seen[c.id],undefined)
+  arrow('ArrowLeft')
+  await delay(0)
+  check('B','2 / 3')
+  // A slow response after two rapid steps must not replace the selected result.
+  pending=Promise.withResolvers()
+  arrow('ArrowRight')
+  check('C','3 / 3')
+  const slow=pending
+  pending=null
+  arrow('ArrowLeft')
+  slow.resolve({at:c.at,lane:c.lane,revision:null,choices:[],receipts:{}})
+  await delay(0)
+  check('B','2 / 3')
+  assert.equal(seen[c.id],undefined)
+  b.lane='running'
+  await refresh()
+  check('B','2 / 3')
+  assert.ok($('reply').readOnly)
+  rows=[d,c,a]
+  await refresh()
+  check('B','2 / 3')
+  arrow('ArrowRight')
+  await delay(0)
+  check('C','2 / 2')
+  assert.equal(seen[c.id],c.at)
+  $('prevResult').click()
+  await delay(0)
+  check('A','1 / 2')
+  assert.ok($('prevResult').disabled)
+  $('close').click()
+  arrow('ArrowRight')
+  assert.ok($('drawer').hidden)
+})
+
 test('model writes block every submission path, Escape closes the selector first, stale drafts require review',async t=>{
-  const {window}=new JSDOM(readFileSync(new URL('./index.html',import.meta.url),'utf8'),{pretendToBeVisual:true})
-  const {document,Option}=window
-  const matchMedia=()=>({matches:false,addEventListener(){}})
-  class ResizeObserver { observe() {} }
-  Object.assign(globalThis,{window,document,Option,matchMedia,ResizeObserver})
-  t.mock.method(globalThis,'setInterval',()=>{})
-  t.after(()=>{
-    window.close()
-    for (const key of ['window','document','Option','matchMedia','ResizeObserver']) delete globalThis[key]
-  })
+  const window=setupPanel(t)
   const host={id:'local',name:'Test'}
   const session='10000000-0000-4000-8000-000000000001'
   const row={id:'local/agent/'+session,host:host.id,lane:'needs',at:Date.now(),title:'Task',

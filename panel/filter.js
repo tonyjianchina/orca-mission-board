@@ -148,9 +148,9 @@ export function select(board,state,reading=[],owners) {
   const counts = Object.fromEntries(columns.map(column=>[column.lane,column.rows.length]))
   const done = byLane.get('done')
   const unread = done.filter(row=>!row.read)
-  const positions = new Map(reading.map(({id,at},index)=>[id+'@'+at,index]))
+  const positions = new Map(reading.map(({id},index)=>[id,index]))
   function position(row) {
-    return positions.get(row.id+'@'+row.at) ?? (row.read ? Infinity : reading.length)
+    return positions.get(row.id) ?? (row.read ? Infinity : reading.length)
   }
   done.sort((a,b)=>position(a)-position(b) || b.at-a.at)
   const groups = columns.filter(column=>!state.lane || state.lane===column.lane)
