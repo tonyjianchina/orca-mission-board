@@ -208,10 +208,16 @@ class Control:
         return i
 
     def grant(self,b):
+        i=self.checked_instance()
+        c=self.prepare_grant(b,i)
+        self.save('consent',c)
+        return c
+
+    def prepare_grant(self,b,i):
+        require(self.locked,'lock required')
         self.idle()
         c=self.consent()
         require(valid_generation(c,c['generation']),'revoke first')
-        i=self.checked_instance()
         build=b.build()
         require(all(build.values()),'baseline required')
         highest=c.get('lastAppliedBuild')
@@ -219,7 +225,6 @@ class Control:
             highest=build
         c.update(**i,scope='auto-heal-mac',baselineBuild=build,lastAppliedBuild=highest,
                  generation=c['generation']+1,pausedReason=None)
-        self.save('consent',c)
         return c
 
     def coordinate(self,b):

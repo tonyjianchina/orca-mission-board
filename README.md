@@ -39,7 +39,11 @@ The independent button needs no additional shortcut integration. Any permission 
 
 Basic mode works on Orca 1.4.323 and later. It can request a Bot chat or open the owning workspace. On a paired Mac, a CLI request only confirms dispatch. Copying links works independently. Reopening a link without a card requires exact navigation.
 
-In **Shortcut & diagnostics**, choose **Enable for this build** to authorize one installation. **Allow automatic recovery after upgrades** is a separate, optional grant on this Mac. It only applies to strictly newer Orca 1.4.x releases with a qualified Electron and generator pair, matching plugin identity and permissions, and all profiles enabled. Reinstalls, downgrades or uncertain continuity pause automatic recovery. Same-version replacements and external removal require explicit action. Orca 1.5.x, 2.x and unqualified runtimes stay in basic mode. This release installs no login item or additional Bot badge patch.
+Starting in v1.6.2, open **Shortcut & diagnostics** and select **Enable exact navigation and recover after upgrades**. Once installation passes verification, the board saves your choice for this Mac. On startup after a compatible Orca 1.4.x upgrade, it checks the new build and attempts to restore navigation. Look for **Automatic recovery is on for this Mac** to confirm.
+
+Choose **Enable for this build only** for a single installation. Updating the plugin preserves earlier choices, including revocations. If exact navigation is already active, choose **Allow automatic recovery after upgrades** to opt in without reinstalling it.
+
+Recovery requires a strictly newer Orca 1.4.x release, a qualified Electron and generator pair, matching plugin identity and permissions, and all profiles enabled. Reinstalls, downgrades or uncertain continuity pause automatic recovery. Same-version replacements and external removal require explicit action. Orca 1.5.x, 2.x and unqualified runtimes stay in basic mode. This release installs no login item or additional Bot badge patch.
 
 **Changing the renderer makes strict application signature verification fail.** Python 3.9+ verifies a temporary factory copy first. Control records and read-only backups live under `~/Library/Application Support/orca/mission-board/rail-state/`. Use **Revoke and restore** before uninstalling. Revocation survives a failed restore. A recognized grouping preference or independent badge modification is preserved and may still affect signature checks.
 

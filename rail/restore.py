@@ -19,7 +19,7 @@ def fingerprint(b):
 
 def audit(control,b=None):
     tx=control.read('transaction')
-    consent=control.read('consent')
+    consent=control.consent()
     status=dict(active=False,transaction=tx.get('state'),scope=consent.get('scope'),
                 generation=consent.get('generation',0),pausedReason=consent.get('pausedReason'),
                 disabled=control.disabled(),qualified=False)
@@ -81,6 +81,9 @@ def action(control,mode,expected=None,options=None,check=preflight,notify=progre
             result=control.recover()
             return dict(audit(control),recovery=result)
     control.idle()
+    combined=mode=='enable-auto'
+    if combined:
+        mode='enable'
     require(mode in ('enable','revert','verify','coordinate','auto','grant','confirm','consume'),
             'legacy writer disabled')
     if mode=='coordinate':
@@ -93,14 +96,18 @@ def action(control,mode,expected=None,options=None,check=preflight,notify=progre
             forward=control.coordinate(b)
             return dict(audit(control,b),forward=forward)
     b=Build(control.app)
+    if combined or mode=='grant':
+        require(expected==b.hash and o.get('confirm') is True and
+                o.get('appAsarHash')==b.asar and o.get('version')==b.version and qualified(b),
+                'confirmation required')
+        if combined or 'generation' in o:
+            require(type(o.get('generation')) is int and o['generation']==generation,'authorization changed')
     if mode in ('consume','confirm','grant'):
         with control.lock():
             control.idle()
             b.check()
             if mode=='grant':
-                require(expected==b.hash and o.get('confirm') is True and
-                        o.get('appAsarHash')==b.asar and o.get('version')==b.version and qualified(b),
-                        'confirmation required')
+                require(generation==control.consent()['generation'],'authorization changed')
                 control.grant(b)
                 return audit(control,b)
             return dict(consumed=control.event(b,o.get('event'),mode=='confirm'))
@@ -154,13 +161,20 @@ def action(control,mode,expected=None,options=None,check=preflight,notify=progre
         require(qualified(b) and not control.disabled(),'runtime or policy changed')
         if mode=='auto':
             require(control.coordinate(b),'automatic recovery paused')
-        i=control.probe()
+        i=control.checked_instance() if combined else control.probe()
+        # Validate consent before swapping. Publish it only after verification,
+        # under the same lock, so failures and concurrent revocation win.
+        if combined:
+            require(generation==control.consent()['generation'],'authorization changed')
+            grant=control.prepare_grant(b,i)
         meta.update(staleAtCommit=o.get('panels',[]),pluginInstance=dict(pluginKey=i['pluginKey'],
                     version=i['pluginVersion'],contentHash=i['pluginContentHash'],installedAt=i['installedAt']))
         state=control.commit(b,'install',candidate,token,GENERATOR,meta)
-        if state=='verified' and control.read('failure'):
-            control.save('failure',{})
         require(state=='verified',state)
+        if combined:
+            control.save('consent',grant)
+        if control.read('failure'):
+            control.save('failure',{})
     return audit(control)
 
 

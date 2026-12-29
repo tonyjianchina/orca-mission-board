@@ -24,11 +24,15 @@ class MacClone(unittest.TestCase):
             subprocess.run(['/bin/cp','-cR',APP,app],check=True)
             self.assertNotEqual(app.resolve(),APP)
             lab=Control(app,root/'state',probe=lambda:dict(pluginKey='lab.mission-board',
-                pluginVersion='1.6.0',pluginContentHash='isolated',installedAt=1))
+                pluginVersion='1.6.2',pluginContentHash='isolated',installedAt=1,machineId='lab',
+                publisher='lab',sourceKind='git',sourceOrigin='repo',policyVersion=1,capabilityHash='test'))
             before=action(lab,'audit')
             self.assertFalse(before['active'])
             self.assertFalse(lab.root.exists())
-            installed=action(lab,'enable',before['hash'],dict(confirm=True,panels=['editor']))
+            installed=action(lab,'enable-auto',before['hash'],dict(confirm=True,panels=['editor'],
+                generation=before['generation'],version=before['version'],appAsarHash=before['appAsarHash']))
+            self.assertEqual(installed['scope'],'auto-heal-mac')
+            self.assertFalse(action(lab,'coordinate')['forward'])
             self.assertTrue(installed['active'])
             self.assertEqual(installed['staleAtCommit'],['editor'])
             evidence=json.loads((HERE/'qualified-runtimes.json').read_bytes())
@@ -42,6 +46,7 @@ class MacClone(unittest.TestCase):
             restored=action(lab,'revoke-revert',installed['hash'])
             self.assertEqual(restored['state'],'factory')
             self.assertFalse(restored['active'])
+            self.assertEqual(restored['scope'],'revoked')
             self.assertEqual(Build(app).raw,source.factory)
             subprocess.run(['/usr/bin/codesign','--verify','--strict',app],check=True)
             source.check()

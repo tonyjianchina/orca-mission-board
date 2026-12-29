@@ -238,9 +238,12 @@ export function railController(execute=runRail,notify=()=>{}) {
         return set(info)
       }
       const revoke=['revoke','revoke-revert'].includes(mode)
-      if(input?.confirm!==true || !['enable','grant','revert','revoke','revoke-revert','recover'].includes(mode) ||
+      const enabling=mode==='enable' || mode==='enable-auto'
+      const granting=mode==='enable-auto' || mode==='grant'
+      if(input?.confirm!==true || !['enable','enable-auto','grant','revert','revoke','revoke-revert','recover'].includes(mode) ||
           (!revoke && (job || (mode!=='recover' && (!current.hash || input.hash!==current.hash)))) ||
-          (mode==='enable' && (current.active || failures.get(fingerprint(current))>Date.now()))) throw Error('活动栏状态已变化，请刷新')
+          (granting && (!current.qualified || !Number.isSafeInteger(input.generation) || input.generation!==current.generation)) ||
+          (enabling && (current.active || failures.get(fingerprint(current))>Date.now()))) throw Error('活动栏状态已变化，请刷新')
       if(mode==='recover' && (current.state!=='pending-recovery'||current.transaction==='conflict-manual-recovery'))
         throw Error('活动栏状态已变化，请刷新')
       if(revoke) {

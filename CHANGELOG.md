@@ -1,3 +1,9 @@
+# v1.6.2 (unreleased)
+
+- The primary exact navigation button now enables navigation and automatic recovery on this Mac in one step. Recovery applies to compatible Orca 1.4.x upgrades. The separate one-build option remains available.
+- Save the recovery choice only after installation passes verification. Plugin installation alone leaves Orca.app unchanged. Existing one-build choices and revocations remain in effect.
+- Enabling exact navigation backs up and modifies a renderer script, which invalidates strict application signature verification. Choose **Revoke and restore** before uninstalling.
+
 # v1.6.1
 
 - This release brings the independent Mac App Rail button and per-window chat navigation together for users upgrading from v1.5.1.

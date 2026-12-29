@@ -143,6 +143,94 @@ class C1(Fixture):
             self.assertTrue(self.ctrl.active(b)['firstLaunchConfirmed'])
 
 
+class CombinedGrant(Fixture):
+    def setUp(self):
+        super().setUp()
+        qualified=patch('restore.qualified',return_value=True)
+        qualified.start()
+        self.addCleanup(qualified.stop)
+        self.options=dict(confirm=True,generation=0,version=self.b.version,appAsarHash=self.b.asar)
+
+    def check(self,b,_):
+        return self.data,dict(bridgeGen=self.gen,capabilities={'navigationBridge':True})
+
+    def enable(self,**changes):
+        return action(self.ctrl,'enable-auto',self.b.hash,{**self.options,**changes},check=self.check)
+
+    def test_combined_default_then_upgrade_and_revoke(self):
+        first=self.enable()
+        self.assertTrue(first['active'])
+        self.assertEqual(first['scope'],'auto-heal-mac')
+        self.assertEqual(self.ctrl.consent()['baselineBuild'],self.b.build())
+        self.assertFalse(action(self.ctrl,'coordinate')['forward'])
+        b=fixture(self.app,'1.4.328')
+        self.assertTrue(action(self.ctrl,'coordinate')['forward'])
+        def check(build,_):
+            data,gen=generate(build,self.analyze(build))
+            return data,dict(bridgeGen=gen,capabilities={'navigationBridge':True})
+        after=action(self.ctrl,'auto',b.hash,check=check)
+        self.assertTrue(after['active'])
+        self.assertEqual(self.ctrl.consent()['lastAppliedBuild'],b.build())
+        action(self.ctrl,'revoke-revert',after['hash'])
+        fixture(self.app,'1.4.329')
+        self.assertFalse(action(self.ctrl,'coordinate')['forward'])
+
+    def test_single_build_remains_single(self):
+        installed=action(self.ctrl,'enable',self.b.hash,dict(confirm=True),check=self.check)
+        self.assertTrue(installed['active'])
+        self.assertEqual(installed['scope'],'revoked')
+        fixture(self.app,'1.4.328')
+        self.assertFalse(action(self.ctrl,'coordinate')['forward'])
+
+    def test_no_grant_on_wrong_build_or_stale_confirmation(self):
+        for invalid in [dict(confirm=False),dict(version='old'),dict(appAsarHash='changed'),
+                        dict(generation=None),dict(generation=False),dict(generation=1)]:
+            with self.assertRaises(Incompatible):
+                self.enable(**invalid)
+        self.assertFalse(self.ctrl.root.exists())
+
+    def test_preflight_or_commit_failure_cannot_grant(self):
+        with patch.object(self,'check',side_effect=Incompatible('preflight failed')), self.assertRaises(Incompatible):
+            self.enable()
+        self.assertFalse(self.ctrl.read('consent'))
+        with patch.object(self.ctrl,'commit',return_value='rolled-back'), self.assertRaises(Incompatible):
+            self.enable()
+        self.assertFalse(self.ctrl.read('consent'))
+        self.assertEqual(self.b.target.read_bytes(),self.b.raw)
+
+    def test_revocation_wins_in_flight(self):
+        original=self.check
+        def revoke(b,notify):
+            with self.ctrl.lock():
+                self.ctrl.revoke()
+            return original(b,notify)
+        with patch.object(self,'check',side_effect=revoke), self.assertRaisesRegex(Incompatible,'authorization changed'):
+            self.enable()
+        self.assertEqual(self.ctrl.consent()['scope'],'revoked')
+        self.assertEqual(self.b.target.read_bytes(),self.b.raw)
+
+    def test_lost_grant_requires_fresh_confirmation(self):
+        self.enable()
+        (self.ctrl.root/'consent.json').unlink()
+        info=audit(self.ctrl)
+        self.assertFalse(info['active'])
+        self.assertEqual(info['scope'],'revoked')
+        self.assertEqual(info['generation'],self.ctrl.consent()['generation'])
+        with self.assertRaisesRegex(Incompatible,'authorization changed'):
+            action(self.ctrl,'enable-auto',info['hash'],self.options,check=self.check)
+        fresh=action(self.ctrl,'enable-auto',info['hash'],dict(self.options,generation=info['generation']),check=self.check)
+        self.assertTrue(fresh['active'])
+        self.assertEqual(fresh['scope'],'auto-heal-mac')
+
+    def test_missing_install_identity_fails_before_swap(self):
+        self.plugin['sourceOrigin']=None
+        with self.assertRaisesRegex(Incompatible,'continuity unknown'):
+            self.enable()
+        self.assertFalse(self.ctrl.read('transaction'))
+        self.assertFalse(self.ctrl.read('consent'))
+        self.assertEqual(self.b.target.read_bytes(),self.b.raw)
+
+
 class C2(Fixture):
     def interrupted(self,phase):
         with self.assertRaises(Crash):
