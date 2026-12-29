@@ -1,4 +1,4 @@
-# v1.7.1 (unreleased)
+# v1.7.1
 
 - Embed the button in Orca's activity bar alongside exact navigation. The floating helper and its Accessibility permission are retired. Users who previously enabled only that helper can activate the embedded button in **Activity bar**.
 - Check for upgrades on startup and once a minute while automatic recovery is enabled. Verify a newer compatible build before restoring the button. Save your draft and reload a window that still shows the previous interface.
