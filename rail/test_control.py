@@ -123,6 +123,15 @@ class C1(Fixture):
             action(self.ctrl,'enable',self.b.hash,dict(confirm=True),check=check)
         self.assertEqual(self.b.target.read_bytes(),self.b.raw)
 
+    def test_missing_history_blocks_usage_but_permits_explicit_restore(self):
+        self.install()
+        with self.ctrl.lock():
+            c=self.ctrl.consent()
+            del c['lastRevokedGeneration']
+            self.ctrl.save('consent',c)
+        self.assertFalse(audit(self.ctrl)['active'])
+        self.assertEqual(action(self.ctrl,'revert')['state'],'factory')
+
     def test_consumed_once(self):
         self.install()
         b=Build(self.app)

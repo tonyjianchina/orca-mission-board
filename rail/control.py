@@ -122,8 +122,9 @@ class Token:
 def authorized(t,c):
     a=t.get('authorizedCommit') or {}
     n=a.get('consentGeneration')
-    return (valid_generation(c,n) and bool(a.get('requestId')) and
-            (t['direction']=='install' or n==c['generation']) and
+    valid=(valid_generation(c,n) if t['direction']=='install' else
+           t['direction']=='revert' and type(n) is int and n==c.get('generation'))
+    return (valid and bool(a.get('requestId')) and
             a.get('action')==('enable' if t['direction']=='install' else 'revert') and
             a.get('observedRawHash')==t['beforeHash'] and a.get('candidateDigest')==t['afterHash']
             and all(a.get(k)==t[k] for k in ('orcaVersion','appAsarHash','targetFile','generatorVersion')))
@@ -191,7 +192,7 @@ class Control:
 
     def revoke(self):
         c=self.consent()
-        n=c['generation']+1
+        n=max(c.get('generation',0),c.get('lastRevokedGeneration',0))+1
         c.update(scope='revoked',generation=n,lastRevokedGeneration=n,revokedAt=time.time())
         self.save('consent',c)
         ledger=self.read('ledger')
@@ -224,10 +225,11 @@ class Control:
     def coordinate(self,b):
         require(self.locked,'lock required')
         c=self.consent()
-        if c.get('scope')!='auto-heal-mac' or c.get('pausedReason',True) is not None:
+        if c.get('scope')!='auto-heal-mac' or c.get('pausedReason') is not None:
             return False
         try:
             i=self.checked_instance()
+            require('pausedReason' in c,'continuity unknown')
             require(valid_generation(c,c['generation']) and c['schemaVersion']==1 and
                     all(i[k]==c[k] for k in POLICY),'policy changed')
             for key in ('baselineBuild','lastAppliedBuild'):
@@ -237,7 +239,7 @@ class Control:
                 require(semver(i['pluginVersion'])>semver(c['pluginVersion']),'plugin reinstalled or downgraded')
                 c.update(i)
                 self.save('consent',c)
-            return newer(b.build(),c['lastAppliedBuild'])
+            return b is not None and newer(b.build(),c['lastAppliedBuild'])
         except Exception as exc:
             c['pausedReason']=str(exc) if isinstance(exc,Incompatible) else 'continuity unknown'
             self.save('consent',c)

@@ -1,7 +1,7 @@
 import {createInterface} from 'node:readline'
 import {createHash} from 'node:crypto'
 import {execFile} from 'node:child_process'
-import {constants,readFileSync,realpathSync} from 'node:fs'
+import {constants,existsSync,readFileSync,realpathSync} from 'node:fs'
 import {access} from 'node:fs/promises'
 import {homedir} from 'node:os'
 import {basename,delimiter,dirname,isAbsolute,join} from 'node:path'
@@ -153,7 +153,12 @@ export function railController(execute=runRail,notify=()=>{}) {
     if(current.active && current.targetPath) {
       try {
         const consent=JSON.parse(readFileSync(current.consentPath))
-        if(consent.lastRevokedGeneration!==current.lastRevokedGeneration ||
+        const stateDir=dirname(current.consentPath)
+        const tx=JSON.parse(readFileSync(join(stateDir,'transaction.json')))
+        const {activeInstall}=JSON.parse(readFileSync(join(stateDir,'ledger.json')))
+        if(!activeInstall?.verified || activeInstall.closed || activeInstall.installEventId!==current.installEventId ||
+           !['rolled-back','verified'].includes(tx.state) || current.disabledPaths?.some(p=>existsSync(p)) ||
+           consent.lastRevokedGeneration!==current.lastRevokedGeneration ||
            createHash('sha256').update(readFileSync(current.targetPath)).digest('hex')!==current.hash)
           current.active=false
       } catch {current.active=false}
@@ -190,7 +195,7 @@ export function railController(execute=runRail,notify=()=>{}) {
   }
   const ready=execute('audit').then(async info=>{
     set(info)
-    if(info.scope==='auto-heal-mac' && info.hash) {
+    if(info.scope==='auto-heal-mac' && info.state!=='pending-recovery') {
       const next=set(await execute('coordinate'))
       if(next.forward && next.qualified && !next.pausedReason && !next.backoff && next.state!=='unrecognized-reconstructable')
         void work('auto')

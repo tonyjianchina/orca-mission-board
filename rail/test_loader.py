@@ -31,7 +31,16 @@ def exercise():
         _,gen=generate(b,bindings)
         result['bridgeGen']=gen
         (root/'meta.json').write_text(json.dumps(dict(bridgeGen=gen)))
-        (root/'graph.json').write_text(json.dumps([Path(f).name for f in graph['files']]))
+        files={Path(f).name for f in graph['files']}
+        if b.version=='1.4.324':
+            from discover import BADGE_FILE_324, companion
+            provider=b.target.with_name(BADGE_FILE_324)
+            baseline=companion(provider.read_bytes(),b.meta(provider),provider.name)
+            (root/'badge-base.js').write_bytes(baseline)
+            for name in ('bot-catalog-B-LK7wnD.js','use-bot-now-BMFf1ieb.js'):
+                b.checked(b.target.with_name(name))
+                files.add(name)
+        (root/'graph.json').write_text(json.dumps(sorted(files)))
         env=dict(HOME=str(root),TMPDIR=str(root),PATH='/usr/bin:/bin',BOARD_TEST_DIR=str(root),
                  BOARD_QA_ROOT=str(qa),BOARD_EXPECTED_ELECTRON=version)
         def run(name,main=False):

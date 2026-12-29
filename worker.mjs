@@ -45,7 +45,6 @@ export default function activate(orca) {
 
   async function countsFor(next) {
     const status = await rail.status()
-    // Existing rail adapters recognize the original count and tooltip format.
     return railStatus(badge(next,english),status)
   }
 
@@ -171,8 +170,9 @@ export default function activate(orca) {
     snapshot.rail = status
     snapshot.railDismissed = !!dismissed
     {
+      const ready=rail.windows.usable(ctx.panel.id)
       snapshot.rows = snapshot.rows.map((row,i)=>{
-        const target = resolveNavigationTarget(board.rows[i],null,rail.windows.usable(ctx.panel.id))
+        const target = resolveNavigationTarget(board.rows[i],null,ready)
         return {...row,jump:!!target,target:target?.kind || null}
       })
     }

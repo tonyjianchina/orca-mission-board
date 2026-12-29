@@ -8,7 +8,7 @@ import json
 import os
 import tempfile
 import time
-from control import Control, Token, STATE, PENDING, valid_generation, instance
+from control import Control, Token, STATE, PENDING
 from discover import APP, Build, Incompatible, require, sha
 from preflight import GENERATOR, preflight, qualified
 
@@ -40,6 +40,7 @@ def audit(control,b=None):
             status['lastRevokedGeneration']=consent['lastRevokedGeneration']
             status['targetPath']=str(b.target)
             status['consentPath']=str(control.root/'consent.json')
+            status['disabledPaths']=[str(p/'disabled-v2') for p in (control.root,control.legacy)]
         return status
     except Exception as exc:
         reason=str(exc)
@@ -76,16 +77,24 @@ def action(control,mode,expected=None,options=None,check=preflight,notify=progre
     control.idle()
     require(mode in ('enable','revert','verify','coordinate','auto','grant','confirm','consume'),
             'legacy writer disabled')
+    if mode=='coordinate':
+        with control.lock():
+            control.idle()
+            try:
+                b=Build(control.app)
+            except (Incompatible,OSError,KeyError,ValueError):
+                b=None
+            forward=control.coordinate(b)
+            return dict(audit(control,b),forward=forward)
     b=Build(control.app)
-    if mode in ('consume','confirm','grant','coordinate'):
+    if mode in ('consume','confirm','grant'):
         with control.lock():
             control.idle()
             b.check()
-            if mode=='coordinate':
-                forward=control.coordinate(b)
-                return dict(audit(control,b),forward=forward)
             if mode=='grant':
-                require(expected==b.hash and o.get('confirm') is True,'confirmation required')
+                require(expected==b.hash and o.get('confirm') is True and
+                        o.get('appAsarHash')==b.asar and o.get('version')==b.version and qualified(b),
+                        'confirmation required')
                 control.grant(b)
                 return audit(control,b)
             return dict(consumed=control.event(b,o.get('event'),mode=='confirm'))
@@ -102,10 +111,13 @@ def action(control,mode,expected=None,options=None,check=preflight,notify=progre
             require(state=='verified',state)
         return audit(control)
     require(qualified(b),'unqualified runtime')
+    if mode=='enable':
+        require(o.get('confirm') is True,'confirmation required')
     require(b.classify(control.read('ledger'))!='unrecognized-reconstructable','explicit restore required')
     if mode=='enable' and o.get('clearDisabled') is True:
         with control.lock():
-            require(o.get('confirm') is True and generation==control.consent()['generation'],'confirmation required')
+            require(o.get('interactive') is True and o.get('confirm') is True and
+                    generation==control.consent()['generation'],'confirmation required')
             b.check()
             require(not control.disabled(True),'disabled-v2')
     if mode!='verify':
@@ -113,7 +125,6 @@ def action(control,mode,expected=None,options=None,check=preflight,notify=progre
     if mode=='auto':
         with control.lock():
             require(control.coordinate(b),'automatic recovery paused')
-    if mode=='auto':
         require(not audit(control,b).get('backoff'),'preflight backoff')
     try:
         candidate,meta=check(b,notify)

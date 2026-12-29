@@ -14,7 +14,7 @@ const dir = path.resolve(process.env.BOARD_TEST_DIR,'received')
 assert.ok(dir.startsWith(path.resolve(require('node:os').tmpdir())))
 const source = name => fs.readFileSync(path.join(dir,name),'utf8')
 const is324 = fs.existsSync(path.join(dir,'I18nProvider-BPrCT72Y.js'))
-const providers = source(is324 ? 'I18nProvider-BPrCT72Y.js' : 'I18nProvider-BXDZ2Rq6.js')
+let providers = source(is324 ? 'I18nProvider-BPrCT72Y.js' : 'I18nProvider-BXDZ2Rq6.js')
 const app = source(is324 ? 'App-B2mvEcb7.js' : 'App-D03C50UW.js')
 const catalog = source(is324 ? 'bot-catalog-B-LK7wnD.js' : 'bot-catalog-iqPFK8PN.js')
 const nowModule = source(is324 ? 'use-bot-now-BMFf1ieb.js' : 'use-bot-now-Zl7tLw2f.js')
@@ -31,6 +31,16 @@ function extract(source,name) {
   const tail = source.slice(start).match(/\}(?=function |var |export\{)/)
   assert.ok(start>=0 && tail && tail.index<1400,name)
   return source.slice(start,start+tail.index+1)
+}
+
+// For a stock 324 provider exercise the opt-in adapter in memory only.
+if(is324 && providers===baseline) {
+  const adapter=fs.readFileSync(path.join(__dirname,'bot-badges.js'),'utf8').replace(
+    /\b(Sve|ma|aa|g0e)\b/g,name=>({Sve:'Ave',ma:'Ca',aa:'ma',g0e:'w0e'})[name])
+  providers=providers.replace('return t?t[e.id]??0:null}', 'return t?boardCount(e,t[e.id]??0):null}')
+    .replace('if(r!==t.pairedServerAskBotIds)',
+      'if(boardReplies?.length&&n?.othersLast!==t.needsYou?.othersLast)for(let [h,b]of boardReplies)h===e&&i(b);if(r!==t.pairedServerAskBotIds)')+
+    '/*mission-board:badges*/'+adapter
 }
 
 async function verify(pluginKey) {

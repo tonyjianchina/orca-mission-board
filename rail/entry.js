@@ -5,7 +5,6 @@ function useLocalMissionBoardRail(React, runtime, RailButton, RailTooltip, repor
   const [failed, setFailed] = React.useState(false)
   const busy = React.useRef(false)
   React.useEffect(() => {
-    console.debug('Mission Board rail mounted',generation)
     const plugins = window.api?.plugins
     if (typeof plugins?.onStatusBarChanged !== 'function' ||
         typeof plugins.statusBarState !== 'function' ||
@@ -43,6 +42,7 @@ function useLocalMissionBoardRail(React, runtime, RailButton, RailTooltip, repor
       plugins.statusBarState().then(state => {
         if (!received) receive(state)
       }).catch(() => {})
+      console.debug('Mission Board rail mounted',generation)
     } catch {
       if (typeof unsubscribe === 'function') unsubscribe()
       return
