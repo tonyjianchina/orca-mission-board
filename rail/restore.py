@@ -82,6 +82,8 @@ BADGE_RELEASE_324 = (
 # Previous, equal-length installations are valid inputs only. Neither these
 # hashes nor the optional Bot provider authorize a startup write.
 LEGACY_RAIL = frozenset((
+    'e88a37283d67c3fd0bc160b0e095add6aec933279c11dbc57b894f1746a1e0ff',
+    '4754b63ec01dff4d4f1194fb298af97bd155cc405ee47b39fd234540273f9293',
     '4e95ff407b88b4717a2e47e9ec594156fba3f4ed269d8bb74a7e2e73406dfc64',
     '714cb3a38a38e31c11d2706142df0bc76cac39c4fc7e16c31b621e59ecb8d41d',
     '93fd32bd7cf5f0569ff2bc81a2eae0d8ec6a0b124e1815a3aac0f270ef438f0d',
@@ -100,17 +102,21 @@ LEGACY_RAIL = frozenset((
 LEGACY_BADGE_324 = '00ab9dce1c7d681327104baf89a051aaa13481783bea4e7d4388b9e0d14f3984'
 # test_loader.py replays both 324 grouping variants with and without the
 # optional provider. A packaged worker needs no Electron QA installation.
-# Entry only. The 324 native store and navigation bindings are version-specific.
+# 326 reuses only the navigation code. Its native read reducers are not used.
+NAV_MODULES_326 = ('I18nProvider-DpjNsMp3.js', 'worktree-activation-D8hTLBgJ.js',
+                   'open-existing-structured-session-BxSLruL7.js',
+                   'structured-agent-session-tab-activation-D0mhU3Dp.js',
+                   'paired-chat-tab-reply-DeeCOT92.js')
 RAIL_326 = (
     '1.4.326', RUNTIME,
     '1a9d4658e2ba8db40317c96b1f37415639e3266be4496da7cfe397de327af52d',
     '6c4916d684d0318127edd20fc6e5efba75dc2a299445b3090bbdea24f25f982b',
-    'e88a37283d67c3fd0bc160b0e095add6aec933279c11dbc57b894f1746a1e0ff',
+    '4b9fd5f5117bb1e44ab6a01f8c46381fea89fa7e7eb50c4d6dcee3a0e1d2cb43',
 )
 GROUPED_326 = (
     *RAIL_326[:3],
     '0d7688af862522a112539454cc84ca00757d8a3c96992296167d114a45c791e7',
-    '4754b63ec01dff4d4f1194fb298af97bd155cc405ee47b39fd234540273f9293',
+    '59d1ecc84679c81961e90867559da47995eee2358ce69d24960dc49f9e2073a9',
 )
 APPROVED_RELEASES = frozenset((AIR_TRIAL,PRO_GROUPED,BADGE_RAIL_324,BADGE_GROUPED_324,
                                RAIL_326,GROUPED_326))
@@ -169,7 +175,7 @@ def marked(text):
     return START + text + END
 
 
-def read_payload():
+def read_payload(navigation_only=False):
     # Only the 324 renderer has the verified K store binding and reducers.
     bridge = Path(__file__).with_name('native.js').read_text()
     edits = {
@@ -200,6 +206,37 @@ def read_payload():
     for anchor, replacement in edits.items():
         require(entry.count(anchor)==1, '已读同步入口结构变化')
         entry = entry.replace(anchor,replacement)
+    if navigation_only:
+        # The command accepts an empty turn list as a heartbeat. Keep the
+        # retry path for a missed status notification without touching panes.
+        start = bridge.index('async function syncBoardReads(')
+        stop = bridge.index('function watchBoardReads(')
+        bridge = bridge[:start] + '''
+async function pollBoardNavigation(store, plugins, pluginKey, current) {
+  const reply = await plugins.invokeCommand({
+    pluginKey, commandId:'syncRead', args:{turns:[],panelRouting:true}
+  })
+  if (reply?.token && current()) void navigateBoardTask(plugins,pluginKey,reply.token,current)
+}
+''' + bridge[stop:].replace('syncBoardReads(', 'pollBoardNavigation(')
+        bridge = bridge.replace('./open-existing-structured-session-DUHE_Ey5.js',
+                                './'+NAV_MODULES_326[2])
+        # Use Orca's tab switcher. In 326 it also activates the session
+        # on the paired runtime so the next inventory keeps the selection.
+        start = bridge.index('state.focusGroup(')
+        end = bridge.index('const latest = K.getState()', start)
+        bridge = bridge[:start] + '''
+      const target = local ? {kind:'local'} : {kind:'environment',environmentId:host}
+      if (!S1({worktreeId:worktree,tabId:tab.id,sessionId:session,target})) return 'failed'
+      if (!local) await new Promise(resolve=>setTimeout(resolve,900))
+      if (!current() || !selected(K.getState())) return 'cancelled'
+      ''' + bridge[end:]
+        bridge = bridge.replace('Gi(tab.id)', '')
+        bindings = {'K':'H', 'Eh':'Vm', 'no':'kie'}
+        # Each alias was checked against the named exports of the pinned
+        # build. Only substitute whole identifiers at the bridge call sites.
+        bridge = re.sub(r'\b(K|Eh|no)(?=\.getState\(|\()',lambda m:bindings[m[0]],bridge)
+        entry = entry.replace('watchBoardReads(K,', 'watchBoardReads(H,')
     return '\n'.join(line.strip() for line in (entry+'\n'+bridge).splitlines()
                      if line.strip() and not line.strip().startswith('//'))
 
@@ -301,17 +338,24 @@ def plan(source, allow_reads=True):
 
     previous = padded(PAYLOAD)
     require_read = allow_reads and './I18nProvider-BPrCT72Y.js' in base
+    navigation_only = allow_reads and './I18nProvider-DpjNsMp3.js' in base
+    if navigation_only:
+        require(all(name in base for name in NAV_MODULES_326[:4]) and
+                all(alias in base for alias in ('Tt as H,','pK as kie,','n as S1}from"./structured-agent-session-tab-activation-D0mhU3Dp.js"','n as Vm,')) and
+                'let e=H.getState();return e.agentStatusByPaneKey.projection.' in base,
+                '1.4.326 原生跳转接口已变化')
     if require_read:
         require('let e=K.getState();return e.agentStatusByPaneKey.projection.' in base,
                 '原生已读状态接口已变化')
         require('n as Eh,' in base and 'worktree-activation-CvBPP1uX.js' in base
                 and 'VW as no,' in base and 'Sj as Gi,' in base, '原生跳转接口已变化')
+    if require_read or navigation_only:
         # Omit the repeated JS extension to fit the navigation bridge in the
         # original ASAR slot. Retain every CSS entry and verify every index.
         names = '|'.join(path[2:].removesuffix('.js') for path in paths)
         packed = DEPS+json.dumps(names)+MIXED_END+DEPS_END
         require(dependency_table(packed)==paths, '跳转依赖表还原校验失败')
-    patched = padded(read_payload()) if require_read else previous
+    patched = padded(read_payload(navigation_only)) if require_read or navigation_only else previous
     # Electron's ASAR URL loader uses the header size even for unpacked
     # files. Keep the four reversible edits and pad inside the last block.
     require(source in (base,previous,patched) or sha(source.encode()) in LEGACY_RAIL,
@@ -456,7 +500,13 @@ def locate(app):
     original_id = identity(target)
     original = target.read_bytes()
     require(len(original)==entries[target.name].get('size'), 'ASAR 长度不匹配，脚本可能截断')
-    base,patched = plan(original.decode(), allow_reads=version=='1.4.324')
+    base,patched = plan(original.decode(), allow_reads=version in ('1.4.324','1.4.326'))
+    if 'async function pollBoardNavigation(' in patched:
+        require(version=='1.4.326' and target.name=='App-DM-Zh-lH.js', '跳转模块版本不匹配')
+        for name in NAV_MODULES_326:
+            dependency = assets/name
+            context.insert(-1,(dependency,identity(dependency)))
+            verify_entry(entries[name],dependency.read_bytes())
     if 'async function syncBoardReads(' in patched:
         provider = assets/BADGE_FILE_324
         context.insert(-1,(provider,identity(provider)))

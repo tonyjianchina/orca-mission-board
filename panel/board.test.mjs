@@ -17,18 +17,20 @@ test('详情过期后仍按最新目标跳转，旧回复和关联任务保持�
     for (const key of ['window','document','Option','matchMedia','ResizeObserver']) delete globalThis[key]
   })
 
-  const host = {id:'peer',name:'公司'}
-  const row = {id:'peer/agent/a',host:host.id,lane:'done',at:Date.now(),title:'已完成',
+  const host = {id:'10000000-0000-4000-8000-000000000001',name:'公司'}
+  const row = {id:host.id+'/agent/a',host:host.id,lane:'done',at:Date.now(),title:'已完成',
     source:'project',owner:'看板',canReply:true,jump:{kind:'session',session:'a'}}
   const detail = {at:row.at,revision:null,lane:row.lane,target:'session',choices:[],receipts:{},
     children:[{title:'子任务',jump:true}]}
   const events = new Map()
   const jumps = []
+  const copies = []
   window.orca = {plugin:{
     on:(name,fn)=>events.set(name,fn),
     async request(name,input) {
       if (name==='snapshot') return summary({hosts:[host],rows:[row],at:Date.now(),problems:[]},{[row.id]:row.at})
       if (name==='detail') return detail
+      if (name==='copySession') { copies.push(input.link); return true }
       if (name==='jump') jumps.push(input)
     }
   }}
@@ -67,7 +69,32 @@ test('详情过期后仍按最新目标跳转，旧回复和关联任务保持�
   assert.equal(document.getElementById('conversation'),null)
   await $('jump').onclick()
   assert.equal(jumps.length,2)
+  // Isolated editors can deny clipboard access. Verify the native fallback,
+  // its independent title control, and that pasting alone does not navigate.
+  assert.equal($('copySession').hidden,true)
+  const session = '20000000-0000-4000-8000-000000000002'
+  row.jump = {kind:'chat',session}
+  await events.get('updated')()
+  assert.equal($('copySession').hidden,false)
+  assert.equal($('copySession').parentElement,$('title').parentElement)
+  await $('copySession').onclick()
+  const link = 'orca-board://session/'+session+'?host='+host.id
+  assert.deepEqual(copies,[link])
+  assert.match($('toast').textContent,/已复制/)
+  const search = $('search')
+  search.value = link
+  search.oninput()
+  assert.equal($('openSession').hidden,false)
+  search.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Enter',isComposing:true}))
+  assert.equal(jumps.length,2)
+  search.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Enter'}))
+  await delay(0)
+  assert.deepEqual(jumps[2],{link,tickets:true})
+  assert.equal($('openSession').hidden,true)
+  assert.equal(search.value,'')
   row.jump = null
   await events.get('updated')()
   assert.equal($('jump').hidden,true)
+  assert.equal($('copySession').hidden,true)
+  assert.equal($('copySession').onclick,null)
 })

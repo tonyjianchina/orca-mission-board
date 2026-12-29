@@ -6,6 +6,7 @@ import {navigation} from './navigation.js'
 import {setupSidebars} from './sidebar.js'
 import {handleLinks,linkedText,webAddress} from './rich-text.js'
 import {clearImages,displayImages,previewImages} from './images.js'
+import {copy} from './document-tools.mjs'
 import {detailDocuments,linkTaskFiles} from './documents.js'
 
 translateShell()
@@ -41,10 +42,10 @@ const fullTime = at => new Date(at).toLocaleString(locale,{hour12:false})
 
 function message(text,origin) {
   if (origin && origin===selected) { feedback(text); return }
-  clearTimeout(toastTimer)
+  window.clearTimeout(toastTimer)
   $('toast').textContent = text
   $('toast').hidden = !text
-  toastTimer = setTimeout(()=>$('toast').hidden=true,4000)
+  toastTimer = window.setTimeout(()=>$('toast').hidden=true,4000)
 }
 async function action(name,input,control) {
   const origin = $('drawer').contains(control) ? selected : null
@@ -75,6 +76,7 @@ function relative(at) {
 function change(patch) {
   closeDetail(false)
   Object.assign(state,patch)
+  $('openSession').hidden = true
   if ($('search').value!==state.query) $('search').value = state.query
   render()
   $('board').scrollTo(0,0)
@@ -349,6 +351,15 @@ function syncCombined(locked,hidden) {
 }
 
 function syncJump(row) {
+  // A just-read archived result can disappear on refresh while still displayed.
+  const link = (row || selected)?.sessionLink
+  const button = $('copySession')
+  button.hidden = !link
+  button.onclick = link ? async ()=>{
+    const origin = selected
+    const copied = await copy(link) || await request('copySession',{link}).catch(()=>false)
+    if (origin===selected) message(copied ? t('原对话链接已复制，粘贴到看板搜索框后按回车打开') : t('复制失败，请重试'))
+  } : null
   const jump = $('jump')
   jump.hidden = !row?.jump
   if (jump.hidden) return
@@ -772,7 +783,29 @@ document.addEventListener('click',event=>{
 $('wide').hidden = editor
 $('wide').onclick = ()=>action('wide',null,$('wide'))
 $('refresh').onclick = ()=>fetchBoard(true)
-$('search').oninput = e=>change({query:e.target.value,quiet:!!e.target.value.trim()})
+const search = $('search')
+const openSession = $('openSession')
+search.oninput = ()=>{
+  if (/^orca-board:\/\//i.test(search.value.trim())) {
+    openSession.hidden = false
+    return
+  }
+  change({query:search.value,quiet:!!search.value.trim()})
+}
+openSession.onclick = async ()=>{
+  if (openSession.hidden || openSession.disabled) return
+  const value = search.value
+  await action('jump',{link:value.trim()},openSession)
+  if (search.value===value) {
+    search.value = state.query
+    openSession.hidden = true
+  }
+}
+search.onkeydown = event=>{
+  if (event.key!=='Enter' || event.isComposing || event.repeat || openSession.hidden) return
+  event.preventDefault()
+  openSession.click()
+}
 $('density').onclick = ()=>change({row:!state.row})
 $('quiet').onclick = ()=>{
   if (selected?.lane==='quiet') closeDetail(false)

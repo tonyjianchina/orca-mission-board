@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto'
 import {day} from './sources.mjs'
 import {itemText,agentText,specificTitle,questionNote} from './card-text.mjs'
+import {sessionLink} from './panel/session-link.js'
 import {fullyReplied} from './panel/filter.js'
 
 const lanes = {needs_you:'needs', in_progress:'running', planned:'waiting', waiting:'waiting', done:'done'}
@@ -322,7 +323,7 @@ export function summary(board, read) {
     schedule:row.lane==='waiting' ? row.schedule : null,
     workspace:row.workspace || (row.children || []).map(c=>c.workspace).join(' '),
     read:row.lane==='done' && read[row.id]===row.at,
-    jump:!!row.jump,target:row.jump?.kind || null,
+    jump:!!row.jump,target:row.jump?.kind || null,sessionLink:sessionLink(row),
     canReply:!!row.canReply,revision:row.question?.revision || null
   }))}
 }

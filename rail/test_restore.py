@@ -35,6 +35,9 @@ class RailTest(unittest.TestCase):
         if self.version=='1.4.324':
             for name in (patch.BADGE_FILE_324,patch.WORKTREE_FILE_324):
                 shutil.copy2(self.source.with_name(name),self.assets/name)
+        if self.version=='1.4.326':
+            for name in patch.NAV_MODULES_326:
+                shutil.copy2(self.source.with_name(name),self.assets/name)
         shutil.copy2(self.status,self.assets/self.status.name)
         shutil.copy2(self.source.parents[1]/'index.html', self.renderer/'index.html')
         shutil.copy2(self.source.parents[4]/'app.asar', self.app/'Contents/Resources/app.asar')
@@ -50,6 +53,25 @@ class RailTest(unittest.TestCase):
 
     def apply(self,mode='install',hook=None):
         return patch.restore(self.app,self.backups,mode,hook)
+
+    def test_navigation_upgrade_326(self):
+        if self.version!='1.4.326':
+            self.skipTest('1.4.326 only')
+        previous = patch.plan(self.original.decode(),allow_reads=False)[1].encode()
+        self.assertIn(patch.sha(previous),patch.LEGACY_RAIL)
+        self.target.write_bytes(previous)
+        info = patch.panel_action('audit',None,self.app,self.backups)
+        self.assertEqual(info['state'],'available')
+        changed = patch.panel_action('enable',info['hash'],self.app,self.backups)
+        self.assertEqual(self.target.read_bytes(),self.patched)
+        self.assertIn(b'async function navigateBoardTask(',self.patched)
+        self.assertNotIn(b'async function syncBoardReads(',self.patched)
+        patch.panel_action('revert',changed['hash'],self.app,self.backups)
+        self.assertEqual(self.target.read_bytes(),self.original)
+        dep = self.assets/patch.NAV_MODULES_326[2]
+        dep.write_bytes(dep.read_bytes()+b' ')
+        with self.assertRaises(patch.Incompatible):
+            patch.panel_action('audit',None,self.app,self.backups)
 
     def test_panel_consent(self):
         def run(mode,expected=None):

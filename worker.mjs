@@ -1,8 +1,9 @@
+import {linkTarget} from './panel/session-link.js'
 import {readBridge,completionState} from './read-state.mjs'
 import {collector} from './sources.mjs'
 import {openTaskFile,taskDescription} from './task-files.mjs'
 import {build,summary,badge,syncReplies} from './model.mjs'
-import {standardTarget,navigate,pairedNavigation,replyHandler,showBoard} from './actions.mjs'
+import {copySessionLink,standardTarget,navigate,pairedNavigation,replyHandler,showBoard} from './actions.mjs'
 import {markdownService} from './native/client.mjs'
 import {pluginKey,railController,railStatus,botBadgeStatus} from './rail/lifecycle.mjs'
 import {illustrationFor,imageChunk,imageInfo} from './attachments.mjs'
@@ -177,18 +178,23 @@ export default function activate(orca) {
     return imageInfo(await illustrationFor(row))
   })
   orca.panels.handle('image',input=>imageChunk(find(input),input))
+  orca.panels.handle('copySession',input=>copySessionLink(board,input.link))
   orca.panels.handle('jump',async (input,ctx)=>{
-    const task = find(input)
+    const fromLink = input.link!=null
+    const task = fromLink ? linkTarget(board,input.link) : find(input)
     const dest = input.child == null ? task.jump : task.children?.[input.child]?.jump
     if (!input.tickets && (['session','chat'].includes(dest?.kind) || task.host!=='local')) {
       throw new Error('看板已更新，请按 ⌘R 重新加载 Orca 窗口')
     }
     if (!bridgeReady(await rail.status())) {
+      if (fromLink && dest?.kind!=='chat') {
+        throw new Error('请启用看板左侧入口并重新加载 Orca 窗口，再打开原对话链接')
+      }
       return navigate(orca,{...task,jump:standardTarget(dest)},null)
     }
-    // Prefer the originating window. Without a renderer bridge, let Orca
-    // reopen this exact Bot chat on the host that owns it.
-    if (task.archived && dest?.kind==='chat') {
+    // Even without a worktree hint, reveal an exact Bot session in this
+    // window. A CLI focus on the paired Mac would leave the user behind.
+    if (dest?.kind==='chat' && !dest.id && (task.archived || fromLink || task.host!=='local')) {
       return navigation.open(task.host,dest,ctx.panel)
     }
     return navigate(orca,task,input.child,undefined,(host,target)=>navigation.open(host,target,ctx.panel))

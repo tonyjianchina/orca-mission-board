@@ -111,7 +111,7 @@ async function test(slots,menu,pluginKey) {
   const tile = ()=>buttons().find(n=>n.props['data-app-rail-item']==='mission-board')
   assert.deepEqual(ids().slice(-2),[menu,'mission-board'])
   assert.equal(tile().findAllByType('span').length,0)
-  if (hook.includes('syncBoardReads')) {
+  if (hook.includes('watchBoardReads')) {
     await act(async()=>notify(state(0,true,3)))
     assert.equal(syncCount,1)
     assert.deepEqual(tile().findByType('span').children,['3'])
@@ -127,7 +127,7 @@ async function test(slots,menu,pluginKey) {
   await act(async()=>{await Promise.all([tile().props.onClick(),tile().props.onClick()])})
   assert.equal(calls.length,1)
   assert.deepEqual(calls[0],['local','plugin','open',pluginKey,'--editor',path.join(directory,'任务看板.orcaboard')])
-  if (hook.includes('syncBoardReads')) {
+  if (hook.includes('navigateBoardTask')) {
     pluginKey = 'another-org.mission-board'
     await act(async()=>notify(state(1,true,3)))
     assert.equal(syncCount,3)
@@ -164,6 +164,13 @@ async function test(slots,menu,pluginKey) {
 }
 
 async function run() {
+  if (source.includes('async function pollBoardNavigation(')) {
+    const start = source.indexOf('async function pollBoardNavigation(')
+    const bridge = source.slice(start,source.indexOf('/*mission-board:end*/',start))
+    for (const key of ['local.mission-board','tonyjianchina.mission-board']) {
+      await require('./test_navigation.cjs')(key,bridge)
+    }
+  }
   for (const key of ['local.mission-board','tonyjianchina.mission-board']) {
     await test(5,'more',key)
     await test(12,'customize',key)

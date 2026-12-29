@@ -27,7 +27,13 @@ Normal use needs no terminal commands, package downloads or edits to Orca.app. T
 
 **Optional activity bar shortcut.** On a recognized build with Python 3.9+ and Node.js available, the board offers one confirmation. You can dismiss it permanently and reopen it from **Activity bar** in the footer. Enabling backs up and modifies a renderer script in Orca.app. This may affect signature checks. Changes take effect the next time the window loads. Use **Activity bar → Restore original** before uninstalling. Backups live in `~/Library/Application Support/orca/mission-board/rail-backups/`. An app update does not grant permission to patch the next build.
 
-The shortcut recognizes specific 1.4.323, 1.4.324 and 1.4.326 builds. Only the verified 1.4.324 bridge supports native read synchronization and direct project chat navigation. Other builds use board-local read state and workspace navigation. Existing shortcuts are detected without rewriting them. The plugin does not install a login item or the separate bot badge modification.
+The shortcut recognizes specific 1.4.323, 1.4.324 and 1.4.326 builds. On verified 1.4.324 and 1.4.326 builds, enable the shortcut and reload the window to open local or paired chats directly in the originating window. Orca can restore a closed tab from the original host’s history. Native read synchronization is specific to 1.4.324. Version 1.4.326 uses board-local read state. Existing shortcuts are detected without rewriting them. The plugin does not install a login item or the separate bot badge modification.
+
+## Copy and open a chat link
+
+Click **Copy original chat link** next to the title in the detail pane. Paste the link into the board’s task search box and press Enter or click **Open**. With direct navigation enabled, you can find a chat after its card leaves the board, as long as its history and the host connection are available. Workspaces and terminals without a chat ID have no copy button.
+
+A board link (`orca-board://session/…?host=…`) includes only the session ID and the host selector as known to the Mac that copied it. Open it in Mission Board on that Mac. If clipboard access is unavailable in the isolated panel, the worker writes the validated link using macOS `pbcopy`.
 
 ## Development
 

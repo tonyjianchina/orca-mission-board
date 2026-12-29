@@ -33,9 +33,10 @@
         <button id="reveal" title="在目录中定位当前分组" aria-controls="directory"></button>
         <button id="clearOwner" title="返回全部任务" aria-label="返回全部任务">×</button>
       </div>
-      <label class="search">
-        <input type="search" id="search" placeholder="搜索任务、内容或归属" aria-label="搜索任务、内容或归属">
-      </label>
+      <div class="search">
+        <input type="search" id="search" placeholder="搜索任务、内容或归属" aria-label="搜索任务、内容或归属" title="搜索任务，或粘贴原对话链接后按回车">
+        <button id="openSession" aria-label="打开原对话链接" hidden>打开 ↵</button>
+      </div>
     </div>
     <div id="issues" role="status" hidden></div>
   </header>
@@ -68,7 +69,14 @@
         <div id="feedback" role="status"></div>
       </div>
       <div class="sheet">
-        <h2 id="title" aria-live="polite"></h2>
+        <div class="detail-heading">
+          <h2 id="title" aria-live="polite"></h2>
+          <button id="copySession" aria-label="复制原对话链接" title="复制原对话链接" hidden>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>
+            </svg>
+          </button>
+        </div>
         <div id="meta"></div>
         <div id="schedule"></div>
         <div id="askCard">

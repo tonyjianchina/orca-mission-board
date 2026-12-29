@@ -194,7 +194,7 @@ function writePackage() {
   mkdirSync(release,{recursive:true,mode:0o700})
   for (const file of ['panel','native','rail','actions.mjs','attachments.mjs','card-text.mjs','model.mjs',
     'board.test.mjs','bot-badges.test.mjs','card-text.test.mjs','read-state.test.mjs',
-    'detail-markdown.test.mjs','read-state.mjs','sources.mjs','worker.mjs',
+    'detail-markdown.test.mjs','read-state.mjs','sources.mjs','task-files.mjs','worker.mjs','assets',
     '任务看板.orcaboard','orca-plugin.json']) {
     cpSync(join(root,file),join(release,file),{recursive:true,filter:path=>basename(path)!=='node_modules'})
   }

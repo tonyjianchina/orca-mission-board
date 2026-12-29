@@ -1,3 +1,9 @@
+# v1.5.1
+
+- Open local and paired project or Bot chats in the originating Orca 1.4.326 window with the optional activity bar shortcut. Verify the host and active tab after switching. Preserve 1.4.324 native read synchronization.
+- Copy the original chat link next to the detail title. Paste into Mission Board search and press Enter to reopen by host and session ID, including chats whose cards have left the board.
+- Include the task file handler and artwork in local native builds.
+
 # v1.5.0
 
 - Start from the status bar without modifying the app or downloading build tools.

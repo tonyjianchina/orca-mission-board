@@ -1,3 +1,5 @@
+import {execFileSync} from 'node:child_process'
+import {linkTarget,sessionLink} from './panel/session-link.js'
 import {createHash,randomUUID} from 'node:crypto'
 import {constants} from 'node:fs'
 import {copyFile,lstat,mkdir,realpath} from 'node:fs/promises'
@@ -32,6 +34,15 @@ export async function showBoard(run = cli, key = pluginKey, directory = join(hom
     if (error.message!=='repo_not_found') console.warn('无法隐藏看板目录',error.message)
   }
   return result
+}
+
+// An isolated editor can reject both Clipboard API and gesture-based copy.
+// Accept only a board chat link and write its canonical form over stdin.
+export function copySessionLink(board,link,write=execFileSync) {
+  const address = sessionLink(linkTarget(board,link))
+  if (!address) throw new Error('原对话链接无效')
+  write('/usr/bin/pbcopy',[],{input:address,timeout:2000,env:{LANG:'en_US.UTF-8'}})
+  return true
 }
 
 // Complete the panel request before waiting for the renderer command. The
