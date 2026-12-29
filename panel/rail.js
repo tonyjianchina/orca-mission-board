@@ -14,7 +14,7 @@ const labels={
 }
 export function railControls(request) {
   const box=$('railOffer'), toggle=$('railToggle'), note=$('railNote')
-  let shown=false,initialized=false,status={},sending=false
+  let shown=false,status={},sending=false
   async function change(action) {
     if(sending || !shown) return
     sending=true
@@ -37,7 +37,8 @@ export function railControls(request) {
   }
   function display() {
     toggle.hidden=false
-    toggle.textContent=tr('入口与诊断','Shortcut & diagnostics')
+    const warn=status.error || status.state==='pending-recovery' || status.transaction==='conflict-manual-recovery'
+    toggle.textContent=tr('入口与诊断','Shortcut & diagnostics')+(warn?tr(' · 需处理',' · Check setup'):'')
     box.hidden=!shown
     toggle.setAttribute('aria-expanded',String(shown))
     const s=status
@@ -67,19 +68,15 @@ export function railControls(request) {
     control('railCancel',tr('取消检查','Cancel checks'),'cancel',s.busy && s.stage!=='commit')
   }
   toggle.onclick=()=>{shown=!shown;display()}
-  $('railClose').onclick=async()=>{
+  $('railClose').onclick=()=>{
     shown=false
     display()
-    await request('dismissRail').catch(()=>{})
   }
-  return (next,dismissed)=>{
+  return next=>{
     if(sending || !next) return
     status=next
-    if(!initialized && next.hash) {
-      initialized=true
-      shown=!!next.qualified && !next.active && !dismissed && !next.changed
-    }
-    if(next.error) shown=true
+    // A background check can update the diagnostic label, never open a
+    // second disclosure while the user is confirming the resident button.
     display()
   }
 }

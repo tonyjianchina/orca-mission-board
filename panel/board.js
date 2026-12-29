@@ -1,5 +1,6 @@
 import {t,english,locale,translateShell} from './locale.js'
 import {railControls} from './rail.js'
+import {residentControls} from './resident.js'
 import {initial,select,short,lanes,fullyReplied,unansweredChoices,directoryFor} from './filter.js'
 import {$,active,button,el} from './dom.js'
 import {navigation} from './navigation.js'
@@ -22,6 +23,8 @@ async function request(name,input=null) {
   }
 }
 const displayRail = railControls(request)
+const displayResident = residentControls(request)
+api.plugin.on('resident',displayResident)
 const editor = !!api.document
 let board, selected, detail, hosts, toastTimer, loading, pendingLoad
 // The native bundle is built from the installed Orca release on this machine.
@@ -300,7 +303,8 @@ async function fetchBoard(refresh=false) {
       if (host.id==='local') host.name = host.name.replace(/^本机(?= |$)/,'Local')
     }
     if(board.rail?.firstLaunchConfirmed) $('railResult').hidden=true
-    displayRail(board.rail,board.railDismissed)
+    displayRail(board.rail)
+    displayResident(board.resident)
     lastError = ''
     render()
   } catch(error) {

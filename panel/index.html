@@ -119,8 +119,15 @@
     <button id="railCancel"></button>
     <button id="railClose"  aria-label="关闭提示">×</button>
   </div>
+  <div class="bar" id="residentOffer" hidden>
+    <span role="status" id="residentNote"></span>
+    <button id="residentRetry" hidden>重试</button>
+    <button id="residentConfirm" class="primary" aria-describedby="residentNote"></button>
+    <button id="residentClose" aria-label="关闭提示">×</button>
+  </div>
   <footer>
-    <button id="railToggle" hidden aria-controls="railOffer">左侧入口</button>
+    <button id="residentToggle" aria-controls="residentOffer" aria-expanded="false">常驻左侧图标</button>
+    <button id="railToggle" hidden aria-controls="railOffer">入口与诊断</button>
     <span role="status" id="railResult" hidden></span>
     <button id="quiet" hidden></button>
     <span id="keys"><kbd>⌘ K</kbd> 查找分组　<kbd>[</kbd><kbd>]</kbd> <span id="stepLabel">切换主机</span></span>

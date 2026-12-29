@@ -7,6 +7,11 @@ import {copySessionLink,resolveNavigationTarget,navigate,pairedNavigation,replyH
 import {markdownService} from './native/client.mjs'
 import {pluginKey,railController,bridgeStatus,railStatus,botBadgeStatus} from './rail/lifecycle.mjs'
 import {illustrationFor,imageChunk,imageInfo} from './attachments.mjs'
+import {createResident} from './rail/resident.mjs'
+import {nativeResident} from './rail/resident-host.mjs'
+
+let resident
+export async function deactivate() { await resident?.stop() }
 
 export default function activate(orca) {
   const collect = collector(orca)
@@ -16,7 +21,9 @@ export default function activate(orca) {
     orca.panels.post('rail-progress',status)
     if(!status.busy) void refresh()
   })
-  orca.panels.handle('dismissRail',()=>orca.storage.set('railDismissed',true))
+  const shortcut = resident = createResident({...nativeResident(orca.storage),
+    notify:status=>orca.panels.post('resident',status)})
+  orca.panels.handle('residentChange',input=>shortcut.change(input))
   orca.panels.handle('railChange',async input=>{
     if(input?.action?.startsWith('revoke')) navigation.cancel()
     const status = await rail.change(input)
@@ -44,6 +51,7 @@ export default function activate(orca) {
   }
 
   async function countsFor(next) {
+    shortcut.update(next.counts,english)
     const status = await rail.status()
     return railStatus(badge(next,english),status)
   }
@@ -158,11 +166,11 @@ export default function activate(orca) {
       if (board) await orca.host.call('statusBar.update',await countsFor(board)).catch(()=>{})
     }
     if (!board || (input?.refresh && Date.now()-board.at > 2000)) await refresh()
-    const [status,dismissed] = await Promise.all([rail.status(),orca.storage.get('railDismissed')])
+    const status = await rail.status()
     // Keep the summary and its navigation targets on the same refresh.
     const {log,...snapshot} = summary(board,state?.seen || {})
     snapshot.rail = status
-    snapshot.railDismissed = !!dismissed
+    snapshot.resident = shortcut.status()
     {
       const ready=rail.windows.usable(ctx.panel.id)
       snapshot.rows = snapshot.rows.map((row,i)=>{

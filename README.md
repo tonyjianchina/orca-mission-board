@@ -25,7 +25,17 @@ Archived bot and project results load the last assistant message from the origin
 
 Normal use needs no terminal commands, package downloads or edits to Orca.app. The plugin runs as a **trusted worker** with your account’s access. It calls the bundled Orca CLI and host API to read workspaces, agents and bot items on local and paired hosts. A reply goes to the selected session through Orca. Opening the full board creates a dedicated editor file and hides that folder from the project list. Read markers, unread summaries, delivery receipts and layout preferences use plugin storage. There is no analytics service.
 
-### Optional activity bar and exact chat navigation
+## Keep the button on the left
+
+Open Mission Board and choose **Keep icon on left → Turn on** in the footer. A macOS button appears in the free space just below **Customize**. The red badge shows items needing attention. Click to open the full editor. The preference follows the same plugin installation across app updates. If a legacy button is already visible, the new one stays out of the way.
+
+- **Requirements** — The plugin compiles the bundled Objective-C source locally using Xcode Command Line Tools. The helper needs macOS Accessibility access to locate the toolbar. This system permission may apply to Orca itself or to the helper. Only grant it to an app you trust. After a signature change, check **System Settings → Privacy & Security → Accessibility**, then retry.
+- **Visibility** — The button occupies a verified empty slot on the active main window. It hides when the App Rail is collapsed, a menu covers the slot or there is too little room. Check the footer for details. This independent button does not take screenshots, simulate clicks, edit Orca.app or add a login item. Orca's Customize menu cannot reorder it. The bottom-left counts remain available.
+- **Removal** — Choose **Left icon → Turn off** to stop the helper and remove the current cached executable. Disabling or uninstalling the plugin stops the process. After uninstalling directly, you may remove the corresponding plugin directory under `~/Library/Application Support/orca/mission-board/resident/` with Orca closed. Manage system permissions separately.
+
+## Optional exact navigation and diagnostics
+
+The independent button needs no additional shortcut integration. Any permission already given for automatic recovery of the optional integration remains separate. Manage it under **Shortcut & diagnostics**.
 
 Basic mode works on Orca 1.4.323 and later. It can request a Bot chat or open the owning workspace. On a paired Mac, a CLI request only confirms dispatch. Copying links works independently. Reopening a link without a card requires exact navigation.
 
