@@ -39,3 +39,34 @@ test('只展示本机任务工作区内的文件，打开前复核任务、文�
   await assert.rejects(openTaskFile(row,input,run))
   assert.deepEqual(opened,[['file','open','--path',file,'--worktree','id:'+id,'--focus']])
 })
+
+test('已归档的 Bot 和项目会话按主机读原文，跳过工具事件且不恢复写入权限', async()=>{
+  const {build,summary} = await import('./model.mjs')
+  const session = '12345678-abcd-abcd-abcd-123456789abc'
+  const text = '巡检完成\n\n| 项目 | 数量 |\n|---|---|\n| 评论 | 1 |'
+  for (const host of ['local','peer']) for (const source of ['bot','project']) {
+    const old = {id:host+'/agent/'+session,host,source,owner:'巡检',lane:'done',at:1,note:'摘要'}
+    const data = [{host:{id:host},bots:[{id:'bot1',name:old.owner}],agents:[],items:[],workers:[],
+      spaces:[{id:'folder:one',name:old.owner}],trees:[],projects:[]}]
+    const board = build({data,problems:[]},Date.now(),{[old.id]:old})
+    const row = board.rows.find(r=>r.id===old.id)
+    assert.equal(row.archived,true)
+    assert.deepEqual(row.jump,source==='bot'?{kind:'chat',bot:'bot1',session}:{kind:'session',session})
+    assert.equal(summary(board,{}).rows.find(r=>r.id===old.id).canReply,false)
+    const calls = []
+    const detail = await taskDescription(row,async (id,args)=>{
+      calls.push([id,...args])
+      return {orcaSessionId:session,entries:[
+        {kind:'message',role:'assistant',text},
+        {kind:'tool',role:'assistant',text:'工具事件'},
+        {kind:'message',role:'assistant',text:'  '}]}
+    })
+    assert.deepEqual(calls,[[host,'agent','read','orca_session_id:'+session,'--limit','32']])
+    assert.deepEqual(detail,{detail:text,files:[]})
+    assert.equal(row.detail,undefined)
+    assert.equal((await taskDescription(row,async()=>({orcaSessionId:'other',
+      entries:[{kind:'message',role:'assistant',text:'串话'}]}))).detail,old.note)
+    assert.match((await taskDescription({...row,note:''},async()=>{throw Error('timeout')})).detail,/无法读取/)
+    assert.equal((await taskDescription({...row,id:host+'/item/'+session},assert.fail)).detail,old.note)
+  }
+})

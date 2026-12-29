@@ -130,13 +130,17 @@ async function scheduleTimes(query,items) {
 // `agent list` keeps only a 200-character preview and flattens its newlines,
 // which turns Markdown tables into one broken line. Read the last assistant
 // message from the session transcript when opening a detail.
-export async function agentMessage(host, session, run = cli) {
+export async function agentMessage(host, session, run = cli, archived = false) {
   if (!/^[0-9a-f-]{8,}$/i.test(session || '')) return ''
   try {
-    const reply = await run(host, ['agent','read','orca_session_id:'+session,'--limit','4'])
+    const reply = await run(host, ['agent','read','orca_session_id:'+session,'--limit',archived?'32':'4'])
+    // An archived row lacks a preview to compare. Require an exact identity.
+    if ((archived || reply?.orcaSessionId) && reply?.orcaSessionId!==session) return ''
     const entries = reply?.entries
     if (!Array.isArray(entries)) return ''
-    const message = entries.findLast(entry=>entry.role==='assistant' && typeof entry.text==='string')
+    const message = entries.findLast(entry=>entry.role==='assistant' &&
+      (entry.kind==='message' || (!archived && !entry.kind)) &&
+      typeof entry.text==='string' && entry.text.trim())
     return message?.text?.slice(0,20000) || ''
   } catch {
     return ''

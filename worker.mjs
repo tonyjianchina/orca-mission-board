@@ -186,6 +186,11 @@ export default function activate(orca) {
     if (!bridgeReady(await rail.status())) {
       return navigate(orca,{...task,jump:standardTarget(dest)},null)
     }
+    // Prefer the originating window. Without a renderer bridge, let Orca
+    // reopen this exact Bot chat on the host that owns it.
+    if (task.archived && dest?.kind==='chat') {
+      return navigation.open(task.host,dest,ctx.panel)
+    }
     return navigate(orca,task,input.child,undefined,(host,target)=>navigation.open(host,target,ctx.panel))
   })
   orca.panels.handle('jumpResult',input=>navigation.result(input.ticket))

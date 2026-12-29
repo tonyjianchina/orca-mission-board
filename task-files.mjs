@@ -30,6 +30,14 @@ async function localFiles(row,text,run) {
 }
 
 export async function taskDescription(row,run=cli) {
+  if (row.archived) {
+    // Only agent rows encode a session. An item UUID must never be used as one.
+    const session = row.jump?.session
+    const body = session && row.id===row.host+'/agent/'+session
+      ? await agentMessage(row.host,session,run,true) : ''
+    const fallback = row.detail || row.note || '暂时无法读取这条任务的正文，请稍后重试。'
+    return {detail:body || fallback,files:[]}
+  }
   let detail = row.detail || ''
   if (row.session && detail && (row.agent || detail.split('\n\n').at(-1).length>=40)) {
     detail = expandDetail(detail,await agentMessage(row.host,row.session,run))
