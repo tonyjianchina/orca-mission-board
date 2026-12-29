@@ -1,3 +1,10 @@
+# v1.6.1
+
+- This release brings the independent Mac App Rail button and per-window chat navigation together for users upgrading from v1.5.1.
+- Choose **Keep icon on left** in the board footer to keep the button below Customize across compatible Orca updates. It needs Xcode Command Line Tools and macOS Accessibility access. It leaves Orca.app unchanged.
+- Use **Shortcut & diagnostics** separately for exact chat navigation. Enabling this integration changes a renderer script and invalidates strict signature verification. Automatic recovery requires a separate opt-in.
+- The navigation generator and runtime checks are unchanged from the tested 1.6.0 build.
+
 # v1.6.0
 
 - Keep basic navigation and chat link copying available without extra permissions. Check exact navigation per window and report remote confirmation separately.
