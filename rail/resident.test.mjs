@@ -67,7 +67,8 @@ test('点击仅路由到同一个已确认的本机进程和有效安装',async(
     commands.push(args)
   }
   const show = (run,key)=>run('local',['plugin','open',key])
-  const open = (fn=show)=>openBound(123,()=>current,cli,fn,'test.mission-board',()=>installed)
+  const open = (fn=show)=>openBound(123,()=>current,()=>true,{
+    runLocal:cli,show:fn,key:'test.mission-board',installed:()=>installed})
   await open()
   app.pid=124
   await assert.rejects(open(),/host/)
@@ -87,6 +88,30 @@ test('点击仅路由到同一个已确认的本机进程和有效安装',async(
   assert.deepEqual(commands,[['plugin','open','test.mission-board']])
 })
 
+test('打开编辑器触发遮挡后继续清理看板目录，停用或遮挡时禁止再次打开',async()=>{
+  let visible=true,active=true
+  const commands=[],key='test.mission-board'
+  const runLocal=async(_,args)=>{
+    if(args[0]==='status')return {target:{kind:'local'},app:{running:true,pid:7}}
+    commands.push(args)
+    if(args[0]==='plugin')visible=false
+  }
+  const show=async run=>{
+    await run('local',['plugin','open',key])
+    assert.equal(visible,false)
+    await run('local',['repo','show'])
+    await run('local',['repo','hide'])
+    await assert.rejects(run('local',['plugin','open',key]),/host/)
+    active=false
+    await assert.rejects(run('local',['repo','hide']),/host/)
+  }
+  const open=()=>openBound(7,()=>active,()=>visible,{runLocal,show,key,installed:()=>key})
+  await open()
+  active=true
+  await assert.rejects(open(),/host/)
+  assert.deepEqual(commands,[['plugin','open',key],['repo','show'],['repo','hide']])
+})
+
 test('菜单遮挡时不打开，发送到组件的状态仅包含数字，异常退出后旧请求无效',async t=>{
   const {make,children,opened}=setup(t)
   const worker=make()
@@ -95,8 +120,12 @@ test('菜单遮挡时不打开，发送到组件的状态仅包含数字，异�
   const [child]=children
   assert.deepEqual(child.sent,['stats 8 4 3 0'])
   await child.event('visible')
-  await child.event('covered')
-  await child.event('open')
+  for (const reason of ['covered','menu','modal','occupied','overlay','checking']) {
+    await child.event('visible')
+    await child.event(reason)
+    assert.equal(worker.status().state,reason)
+    await child.event('open')
+  }
   worker.update({needs:-1,running:'7',unread:1e10},true)
   assert.equal(child.sent.at(-1),'stats 0 0 999999 1')
   child.exit()

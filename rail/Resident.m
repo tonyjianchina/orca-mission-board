@@ -94,7 +94,7 @@ static id findToolbar(id node,CGRect window,int depth,int *budget) {
     return nil;
 }
 
-static BOOL windowClear(pid_t pid,CGRect window,CGRect target) {
+static BOOL windowClear(pid_t pid,CGRect window,CGRect target,NSString **why) {
     // Front to back, ending at this exact window. No image or title is read.
     NSArray *ordered=CFBridgingRelease(CGWindowListCopyWindowInfo(
         kCGWindowListOptionOnScreenOnly|kCGWindowListExcludeDesktopElements,kCGNullWindowID));
@@ -108,12 +108,15 @@ static BOOL windowClear(pid_t pid,CGRect window,CGRect target) {
         // Some system surfaces cover the entire display but pass pointer events
         // through. For those we also require the system hit test below.
         if (layer>=0 && CGRectIntersectsRect(target,rect) &&
-            (owner==pid || layer<=NSNormalWindowLevel+1 || !CGRectContainsRect(rect,window))) return NO;
+            (owner==pid || layer<=NSNormalWindowLevel+1 || !CGRectContainsRect(rect,window))) {
+            *why=@"covered";
+            return NO;
+        }
     }
     return NO;
 }
 
-static BOOL hitClear(id host,id toolbar,CGRect slot) {
+static BOOL hitClear(id host,id toolbar,CGRect slot,NSString **why) {
     // Check both levels. Only the process ID is read from the system hit.
     pid_t hostPid=0;
     if (AXUIElementGetPid((__bridge AXUIElementRef)host,&hostPid)) return NO;
@@ -128,14 +131,16 @@ static BOOL hitClear(id host,id toolbar,CGRect slot) {
         AXError result=AXUIElementCopyElementAtPosition((__bridge AXUIElementRef)host,
                                                       points[i].x,points[i].y,&node);
         id hit=CFBridgingRelease(node);
-        if (result!=kAXErrorSuccess || !hit || ![hit isEqual:toolbar]) return NO;
+        if (result!=kAXErrorSuccess || !hit) return NO;
+        if (![hit isEqual:toolbar]) { *why=@"occupied"; return NO; }
         AXUIElementRef top=NULL;
         result=AXUIElementCopyElementAtPosition((__bridge AXUIElementRef)system,points[i].x,points[i].y,&top);
         if (result!=kAXErrorSuccess || !top) return NO;
         pid_t owner=0;
         result=AXUIElementGetPid(top,&owner);
         CFRelease(top);
-        if (result!=kAXErrorSuccess || (owner!=hostPid && owner!=getpid())) return NO;
+        if (result!=kAXErrorSuccess) return NO;
+        if (owner!=hostPid && owner!=getpid()) { *why=@"overlay"; return NO; }
     }
     return YES;
 }
@@ -347,9 +352,11 @@ static void changed(AXObserverRef observer,AXUIElementRef node,CFStringRef flag,
     for (id other in attr(nav,@"AXChildren")) {
         if (![other isEqual:self.toolbar] && !isVacant(slot,bounds(other))) return CGRectNull;
     }
-    *why=@"covered";
-    if (expanded || !windowClear(self.pid,frame,slot) || hasModal(self.app,window) ||
-        !hitClear(self.app,self.toolbar,slot)) return CGRectNull;
+    if (expanded) { *why=@"menu"; return CGRectNull; }
+    *why=@"checking";
+    if (!windowClear(self.pid,frame,slot,why)) return CGRectNull;
+    if (hasModal(self.app,window)) { *why=@"modal"; return CGRectNull; }
+    if (!hitClear(self.app,self.toolbar,slot,why)) return CGRectNull;
     if (NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier!=self.pid) return CGRectNull;
     NSArray<NSScreen *> *screens=NSScreen.screens;
     CGRect panel=screenToPanel(slot,screens.firstObject.frame.size.height);

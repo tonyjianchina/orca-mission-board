@@ -138,11 +138,20 @@ export async function localPid(runLocal=cli) {
   return app.pid
 }
 
-export async function openBound(pid,current,runLocal=cli,show=showBoard,key=pluginKey,installed=()=>installationKey(root)) {
-  if (!key || installed()!==key || !current() || pid!==await localPid(runLocal) || !current()) fail('host')
+export async function openBound(pid,current,visible,{
+  runLocal=cli,show=showBoard,key=pluginKey,installed=()=>installationKey(root)
+}={}) {
+  if (!key || installed()!==key || !current() || !visible() || pid!==await localPid(runLocal) ||
+      !current() || !visible()) fail('host')
+  let opened=false
   return show(async (host,args)=>{
-    if (host!=='local' || installed()!==key || !current()) fail('host')
-    return runLocal('local',args)
+    // Opening the editor changes the focused view and can hide the button.
+    // Only the existing board-folder cleanup may continue through that change.
+    const cleanup=opened && args[0]==='repo' && ['show','hide'].includes(args[1])
+    if (host!=='local' || installed()!==key || !current() || (!cleanup && !visible())) fail('host')
+    const result=await runLocal('local',args)
+    if (args[0]==='plugin' && args[1]==='open' && args[2]===key) opened=true
+    return result
   },key)
 }
 
