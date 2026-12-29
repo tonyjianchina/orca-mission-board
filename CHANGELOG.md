@@ -1,6 +1,7 @@
 # v1.6.3 (unreleased)
 
 - Route Original chat to the existing Orca window when the workspace or chat tab has been opened separately. Check the host and session before switching windows.
+- Select the chat by its desktop tab ID on Orca 1.4.324, including when the board is the active editor in the destination window.
 - Choose **Update cross-window navigation** in **Shortcut & diagnostics** to update an existing integration without changing recovery settings. Reload the window containing the board after the update.
 - Include the independent App Rail button from 1.6.1 and the recovery options from 1.6.2.
 - Keep the button available when the App Rail exposes a label or a workspace toggle below the free slot. Overlapping controls still hide the button.

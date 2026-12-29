@@ -100,14 +100,33 @@ async function selectBoardTask({host,worktree,session,requestStartedAt=Date.now(
     if(!snapshot?.ownerByWorkspace) return 'tab-missing'
     if(tabs(get()).length) return null
     // Mirror Orca's host-scoped lookup. A detached tab overrides its workspace.
-    const key=executionHostId+'|'+worktree, tabId='agent-session:'+session
+    // 1.4.324 compares the requested ID to the renderer's unified tab ID
+    // verbatim. A runtime frame ID can focus the window but leave an editor active.
+    const key=executionHostId+'|'+worktree
+    const nativeId='structured-agent-session-'+session, runtimeId='agent-session:'+session
     const groups=snapshot.splitByWorkspace?.[key]??[]
     const matching=groups.filter(g=>g.agentSessionIds?.includes(session) ||
-      (g.agentSessionIds===undefined && (g.tabIds?.includes(tabId) ||
-        g.tabIds?.includes('structured-agent-session-'+session))))
+      (g.agentSessionIds===undefined && (g.tabIds?.includes(nativeId) || g.tabIds?.includes(runtimeId))))
     if(matching.length>1) return 'ambiguous'
-    const owner=matching.length?matching[0].windowKey:(snapshot.ownerByWorkspace[key]??'main')
+    const split=matching[0]
+    const owner=split?split.windowKey:(snapshot.ownerByWorkspace[key]??'main')
     if(!owner || owner===api.windowKey) return 'tab-missing'
+    let tabId=nativeId
+    if(split && !split.tabIds?.includes(nativeId)) {
+      if(split.tabIds?.includes(runtimeId)) tabId=runtimeId
+      else {
+        // A split group can contain several tabs with opaque IDs. Only use
+        // the entry for this exact host, workspace, window and session.
+        if(typeof api.listOtherWindowTabs!=='function')return 'tab-missing'
+        const items=await limit(api.listOtherWindowTabs())
+        if(tabs(get()).length)return null
+        const matches=items.filter(t=>t.hostId===executionHostId && t.workspaceKey===worktree &&
+          t.windowKey===owner && t.contentType==='agent-session' && t.entityId===session &&
+          typeof t.tabId==='string' && t.tabId && split.tabIds?.includes(t.tabId))
+        if(matches.length!==1)return matches.length?'ambiguous':'tab-missing'
+        tabId=matches[0].tabId
+      }
+    }
     check()
     // A successful selection can blur/hide the sender before the reply arrives.
     // No more navigation after this point. Keep input and disposal cancellation.

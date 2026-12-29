@@ -120,13 +120,21 @@ async function verify(source=sample(),b=fixture) {
     ['legacy tab','opened-owner'],['session takes precedence','tab-missing'],
     ['split in sender','tab-missing'],['owner exception','failed'],['malformed reply','failed'],
     ['slow owner','timeout'],['slow switch','timeout'],['disposed','cancelled'],
-    ['wrong revealed session','failed'],['editor link','opened-owner']
+    ['wrong revealed session','failed'],['editor link','opened-owner'],
+    ['runtime ID in split','opened-owner'],['opaque split ID','opened-owner'],
+    ['no split inventory','tab-missing'],['wrong split window','tab-missing'],
+    ['duplicate split entries','ambiguous'],['split inventory cancelled','cancelled'],
+    ['split moved here','opened']
   ]) {
     const host=name==='remote'?'peer A':'local',hostId=host==='local'?'local':'runtime:peer%20A'
     const id=hostId+'|W',key=name==='return to main'?'detached':'main'
     const ownerByWorkspace={},splitByWorkspace={}
-    const split=session=>({windowKey:'detached',agentSessionIds:[session],tabIds:['T']})
-    if(name==='split') splitByWorkspace[id]=[split('S')]
+    const split=session=>({windowKey:'detached',agentSessionIds:[session],tabIds:['structured-agent-session-'+session]})
+    const opaque=['opaque split ID','no split inventory','wrong split window','duplicate split entries',
+      'split inventory cancelled','split moved here'].includes(name)
+    const targetTab=opaque?'custom-id':name==='runtime ID in split'?'agent-session:S':'structured-agent-session-S'
+    if(name==='split'||opaque||name==='runtime ID in split')
+      splitByWorkspace[id]=[{...split('S'),tabIds:['editor',targetTab]}]
     else if(name==='legacy tab') splitByWorkspace[id]=[{windowKey:'detached',tabIds:['structured-agent-session-S']}]
     else if(name==='session takes precedence') splitByWorkspace[id]=[{...split('X'),tabIds:['agent-session:S']}]
     else if(name==='split in sender') {
@@ -137,7 +145,7 @@ async function verify(source=sample(),b=fixture) {
     else if(name==='other session') splitByWorkspace[id]=[split('X')]
     else if(name==='other host') ownerByWorkspace['runtime:other|W']='detached'
     else if(name!=='return to main') ownerByWorkspace[id]=name==='self'?key:'detached'
-    let live=true,clock=Date.now()
+    let live=true,clock=Date.now(),selectedTab='editor'
     const hang=()=>new Promise(()=>{})
     const events={},calls=[],doc={visibilityState:'visible'}
     const win={addEventListener(k,fn){events[k]=fn},removeEventListener(k){delete events[k]}}
@@ -148,12 +156,24 @@ async function verify(source=sample(),b=fixture) {
       if(name==='lookup failed') throw Error('unavailable')
       if(name==='early blur') blur()
       return {ownerByWorkspace,splitByWorkspace,claims:[]}
+    },listOtherWindowTabs:name==='no split inventory'?undefined:async()=>{
+      if(name==='split inventory cancelled')blur()
+      if(name==='split moved here')loadHere()
+      const tab={hostId,workspaceKey:'W',windowKey:'detached',contentType:'agent-session',entityId:'S',tabId:targetTab}
+      const others=[{...tab,hostId:'other'},{...tab,workspaceKey:'other'},{...tab,entityId:'other'},
+        {...tab,contentType:'editor'},{...tab,windowKey:'other'},{...tab,tabId:'outside'}]
+      if(name!=='wrong split window')others.push(tab)
+      if(name==='duplicate split entries')others.push(tab)
+      return others
     },select:async(ref,opts)=>{
       calls.push([ref.hostId,ref.workspaceKey,opts.tabId,opts.focus])
       if(name==='owner exception') throw Error('closed')
       if(name==='malformed reply') return {ok:1}
       if(name==='slow switch') return hang()
       if(name==='refused') return {ok:false}
+      // 1.4.324 focuses the window and returns ok even if the exact tab ID
+      // lookup fails. The user must leave the previously selected editor.
+      if(opts.tabId===targetTab)selectedTab=targetTab
       if(name==='user input') events.keydown({type:'keydown'})
       blur()
       doc.visibilityState='hidden'
@@ -161,9 +181,10 @@ async function verify(source=sample(),b=fixture) {
       return {ok:true}
     }}}
     const state={unifiedTabsByWorktree:{},getActiveTab(){return this.active}}
+    const loadHere=()=>{state.unifiedTabsByWorktree.W=[
+      {id:'T',worktreeId:'W',entityId:'S',contentType:'agent-session',executionHostId:'local'}]}
     const deps={[b.reveal]:async()=>({sessionId:name==='wrong revealed session'?'X':'S',worktreeId:'W'}),[b.inventory]:{refresh:async()=>{
-      if(name==='local after refresh')state.unifiedTabsByWorktree.W=[
-        {id:'T',worktreeId:'W',entityId:'S',contentType:'agent-session',executionHostId:'local'}]
+      if(name==='local after refresh')loadHere()
     }}}
     const globals={window:win,document:doc,load:async()=>deps,Date:{now:()=>clock},
       setTimeout(fn,ms){clock+=ms;queueMicrotask(fn)}}
@@ -181,8 +202,9 @@ async function verify(source=sample(),b=fixture) {
       invokeCommand:async({args})=>{result=args.result;finish(args)}},'local.mission-board',ticket,()=>live)
     eq(result,expected,name)
     const sent=expected==='opened-owner'||['refused','user input','owner exception','malformed reply','slow switch'].includes(name)
-    eq(JSON.stringify(calls),JSON.stringify(sent?[[hostId,'W','agent-session:S',true]]:[]),name)
-    eq(activated,name==='local after refresh'?1:0,name)
+    if(expected==='opened-owner')eq(selectedTab,targetTab,name+' selected chat')
+    eq(JSON.stringify(calls),JSON.stringify(sent?[[hostId,'W',targetTab,true]]:[]),name)
+    eq(activated,expected==='opened'?1:0,name)
     eq(Object.keys(events).length,0,name)
     if(expected==='opened-owner')eq(await tickets.result(ticket),'已请求切换到原会话所在窗口',name)
     count++
