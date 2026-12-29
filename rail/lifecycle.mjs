@@ -1,7 +1,8 @@
 import {createInterface} from 'node:readline'
 import {createHash} from 'node:crypto'
+import {performance} from 'node:perf_hooks'
 import {execFile} from 'node:child_process'
-import {constants,existsSync,readFileSync,realpathSync} from 'node:fs'
+import {constants,existsSync,readFileSync,realpathSync,statSync} from 'node:fs'
 import {access} from 'node:fs/promises'
 import {homedir} from 'node:os'
 import {basename,delimiter,dirname,isAbsolute,join} from 'node:path'
@@ -142,7 +143,23 @@ export function bridgeWindows(status,persist,now=Date.now) {
   return {usable,update,panels:()=>[...windows].filter(([,w])=>now()-w.mounted<15000).map(([id])=>id)}
 }
 
+// Cache only the expensive renderer digest. Authorization and transaction
+// evidence are still read on every call, including during a cache hit.
+export function targetDigestCache(stat=statSync,read=readFileSync,now=()=>performance.now()) {
+  let last
+  return path=>{
+    const {dev,ino,mtimeNs,size}=stat(path,{bigint:true})
+    const at=now()
+    if(last && last.path===path && last.dev===dev && last.ino===ino &&
+       last.mtimeNs===mtimeNs && last.size===size && at-last.at<5000) return last.digest
+    const digest=createHash('sha256').update(read(path)).digest('hex')
+    last={path,dev,ino,mtimeNs,size,at,digest}
+    return digest
+  }
+}
+
 export function railController(execute=runRail,notify=()=>{}) {
+  const targetDigest=targetDigestCache()
   let current={active:false,state:'checking'},job,revision=0
   const failures=new Map()
   function set(info) {
@@ -159,7 +176,7 @@ export function railController(execute=runRail,notify=()=>{}) {
         if(!activeInstall?.verified || activeInstall.closed || activeInstall.installEventId!==current.installEventId ||
            !['rolled-back','verified'].includes(tx.state) || current.disabledPaths?.some(p=>existsSync(p)) ||
            consent.lastRevokedGeneration!==current.lastRevokedGeneration ||
-           createHash('sha256').update(readFileSync(current.targetPath)).digest('hex')!==current.hash)
+           targetDigest(current.targetPath)!==current.hash)
           current.active=false
       } catch {current.active=false}
     }
@@ -211,8 +228,11 @@ export function railController(execute=runRail,notify=()=>{}) {
         return current
       }
       if(mode==='retry' && !job) {
-        failures.delete(fingerprint(current))
-        return set(await execute('audit'))
+        const id=++revision
+        const info=await execute('retry')
+        if(id!==revision) return current
+        if(!info.error) failures.delete(fingerprint(current))
+        return set(info)
       }
       const revoke=['revoke','revoke-revert'].includes(mode)
       if(input?.confirm!==true || !['enable','grant','revert','revoke','revoke-revert','recover'].includes(mode) ||

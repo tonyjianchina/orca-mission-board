@@ -8,7 +8,7 @@ import json
 import os
 import tempfile
 import time
-from control import Control, Token, STATE, PENDING
+from control import Control, Token, STATE, PENDING, sync
 from discover import APP, Build, Incompatible, require, sha
 from preflight import GENERATOR, preflight, qualified
 
@@ -60,6 +60,12 @@ def action(control,mode,expected=None,options=None,check=preflight,notify=progre
             o['panels']=json.loads(sys.stdin.readline())['panels']
     if mode in ('audit','check'):
         return audit(control)
+    if mode=='retry':
+        # A diagnostic retry is valid even while a transaction awaits recovery.
+        with control.lock():
+            (control.root/'failure.json').unlink(missing_ok=True)
+            sync(control.root)
+            return audit(control)
     if mode in ('revoke','revoke-revert','remove'):
         with control.lock():
             generation=control.revoke()

@@ -121,13 +121,7 @@ export default function activate(orca) {
   }
 
   const navigation = pairedNavigation(orca,(id,gen)=>!!gen && rail.windows.usable(id,gen))
-  orca.panels.handle('bridgeHello',async(input,ctx)=>{
-    if(!input?.generation) return {}
-    const {ready}=await rail.windows.update(ctx.panel.id,input.generation)
-    const status=await rail.status()
-    if(!ready || input.generation!==status.bridgeGen) return {}
-    return {token:navigation.pulse(),readSync:status.capabilities?.readSync}
-  })
+  registerBridgeHello(orca,rail,navigation,()=>board)
   orca.panels.handle('probeBridge',async(_,ctx)=>{
     const result=await rail.windows.update(ctx.panel.id)
     const status=await rail.status()
@@ -238,6 +232,19 @@ export default function activate(orca) {
   })
   void refresh()
   setInterval(refresh,30000).unref()
+}
+
+export function registerBridgeHello(orca,rail,navigation,getBoard) {
+  orca.panels.handle('bridgeHello',async(input,ctx)=>{
+    if(!input?.generation) return {}
+    const wasReady=rail.windows.usable(ctx.panel.id)
+    const {ready}=await rail.windows.update(ctx.panel.id,input.generation)
+    const status=await rail.status()
+    if(!ready || !status.active || input.generation!==status.bridgeGen) return {}
+    const board=getBoard()
+    if(!wasReady && board) orca.panels.post('updated',{at:board.at},{panel:ctx.panel.id})
+    return {token:navigation.pulse(),readSync:status.capabilities?.readSync}
+  })
 }
 
 export function registerPanelWidths(orca,serialize) {

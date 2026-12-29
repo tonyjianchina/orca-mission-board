@@ -12,7 +12,7 @@ from fixtures import Fixture, BINDINGS, fixture
 from discover import (Build, APP, Incompatible, END, START, encode, pad, unpack, sha,
                       dependency_table, verify_entry, LEGACY_RAIL, BADGE_RAIL_324)
 from preflight import HERE, GENERATOR, generate, qualified, analyzer, RESULTS
-from restore import action, audit
+from restore import action, audit, fingerprint
 
 
 class PureFixture(Fixture):
@@ -20,6 +20,28 @@ class PureFixture(Fixture):
         with patch('subprocess.run',side_effect=AssertionError):
             self.assertEqual(audit(self.ctrl)['state'],'factory')
         self.assertFalse(self.ctrl.root.exists())
+
+    def test_retry_clears_only_failure(self):
+        control=self.ctrl
+        with control.lock():
+            control.revoke()
+            control.save('ledger',{'records':{}})
+            control.save('transaction',{'state':'rolled-back'})
+            control.save('failure',dict(fingerprint=fingerprint(self.b),permanent=True,reason='old failure'))
+        def protected():
+            paths=[control.root/(key+'.json') for key in ('consent','ledger','transaction')]
+            return [(path.stat().st_ino,path.stat().st_mtime_ns,path.read_bytes()) for path in paths+[self.b.target]]
+        before=protected()
+        self.assertTrue(audit(control)['backoff'])
+        self.assertEqual(audit(control)['reason'],'old failure')
+        for _ in range(2):
+            result=action(control,'retry',options={'confirm':True,'clearDisabled':True},check=self.fail)
+            self.assertNotIn('backoff',result)
+            self.assertNotIn('reason',result)
+            self.assertFalse(result['active'])
+            self.assertEqual(result['scope'],'revoked')
+            self.assertFalse((control.root/'failure.json').exists())
+            self.assertEqual(protected(),before)
 
     def test_grouping_preserved(self):
         b=self.b

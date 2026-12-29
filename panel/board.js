@@ -299,6 +299,7 @@ async function fetchBoard(refresh=false) {
     if (english) for (const host of board.hosts) {
       if (host.id==='local') host.name = host.name.replace(/^本机(?= |$)/,'Local')
     }
+    if(board.rail?.firstLaunchConfirmed) $('railResult').hidden=true
     displayRail(board.rail,board.railDismissed)
     lastError = ''
     render()

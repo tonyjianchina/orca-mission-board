@@ -1,7 +1,11 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
-import {bridgeWindows,bridgeStatus,parseRail,railController} from './lifecycle.mjs'
+import {mkdtempSync,readFileSync,renameSync,rmSync,writeFileSync} from 'node:fs'
+import {createHash} from 'node:crypto'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {registerBridgeHello} from '../worker.mjs'
+import {bridgeWindows,bridgeStatus,parseRail,railController,targetDigestCache} from './lifecycle.mjs'
 import {pairedNavigation} from '../navigation-tickets.mjs'
 import {navigate,resolveNavigationTarget} from '../actions.mjs'
 const gen='0123456789ab'
@@ -57,6 +61,76 @@ test('old generation is evidence and cannot claim the new ticket',async()=>{
   assert(!w.usable('A'))
   assert((await w.update('A')).notice)
 })
+test('bridgeHello immediately refreshes only the newly ready panel, never on renewal',async()=>{
+  const w=windows(), posts=[]
+  let hello
+  const panels={
+    handle(name,handler){assert.equal(name,'bridgeHello');hello=handler},
+    post(...args){posts.push(args)}
+  }
+  const rail={windows:w,status:async()=>w.status}
+  registerBridgeHello({panels},rail,{pulse:()=>null},()=>({at:37}))
+  const ctx={panel:{id:'A'}}
+  assert.equal((await w.update('A')).ready,false)
+  await hello({generation:'aaaaaaaaaaaa'},ctx)
+  assert.deepEqual(posts,[])
+  await hello({generation:gen},ctx)
+  assert.deepEqual(posts,[['updated',{at:37},{panel:'A'}]])
+  assert(!w.usable('B'))
+  w.advance(5000)
+  await hello({generation:gen},ctx)
+  assert.equal(posts.length,1)
+  w.advance(15000)
+  await hello({generation:gen},ctx)
+  assert.equal(posts.length,2)
+})
+test('renderer digest expires after five seconds and misses on every identity change',()=>{
+  let time=0,reads=0
+  const identity={dev:1n,ino:2n,mtimeNs:3n,size:4n}
+  const digest=targetDigestCache((_,opts)=>{
+    assert.equal(opts.bigint,true)
+    return identity
+  },()=>String(++reads),()=>time)
+  const first=digest('app')
+  for(time=1;time<5000;time+=17) assert.equal(digest('app'),first)
+  assert.equal(reads,1)
+  time=5000
+  assert.notEqual(digest('app'),first)
+  assert.equal(reads,2)
+  for(const key of Object.keys(identity)) {
+    const previous=digest('app')
+    identity[key]++
+    assert.notEqual(digest('app'),previous,key)
+  }
+  assert.equal(reads,6)
+  digest('replacement')
+  assert.equal(reads,7)
+})
+test('cached renderer cannot mask revocation, pending swaps, ledger changes, stop flags or replacement',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'board-status-'))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const file=name=>join(root,name)
+  const write=(name,data)=>writeFileSync(file(name),JSON.stringify(data))
+  const info={active:true,installEventId:'id',targetPath:file('App.js'),consentPath:file('consent.json'),
+    lastRevokedGeneration:0,disabledPaths:[file('disabled-v2')],hash:createHash('sha256').update('abc').digest('hex')}
+  const mutations=[
+    ()=>write('consent.json',{lastRevokedGeneration:1}),
+    ()=>write('transaction.json',{state:'prepared'}),
+    ()=>write('ledger.json',{activeInstall:{verified:true,installEventId:'other'}}),
+    ()=>{writeFileSync(file('new'),'xyz');renameSync(file('new'),info.targetPath)},
+    ()=>write('disabled-v2',true)
+  ]
+  for(const mutate of mutations) {
+    writeFileSync(info.targetPath,'abc')
+    write('consent.json',{lastRevokedGeneration:0})
+    write('transaction.json',{state:'verified'})
+    write('ledger.json',{activeInstall:{verified:true,installEventId:'id'}})
+    const rail=railController(async()=>info)
+    assert((await rail.status()).active)
+    mutate()
+    assert.equal((await rail.status()).active,false)
+  }
+})
 test('ASCII IPC and minimum permissions',()=>{
   const m=JSON.parse(readFileSync(new URL('../orca-plugin.json',import.meta.url)))
   assert.deepEqual(m.capabilities.map(c=>c.kind),['workspace:read','workspace:write','storage:own'])
@@ -69,7 +143,7 @@ test('negative JSON still carries diagnostics, retry never grants',async()=>{
   const calls=[]
   const c=railController(async name=>{calls.push(name);return {state:'needs-diagnostic'}})
   await c.change({action:'retry'})
-  assert.deepEqual(calls,['audit','audit'])
+  assert.deepEqual(calls,['audit','retry'])
 })
 test('typed fallback and truthful paired CLI',async()=>{
   const task={host:'peer',jump:{kind:'session',session:'s'},children:[{jump:{kind:'remote',id:'tree'}}]}
