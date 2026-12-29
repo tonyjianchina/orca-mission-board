@@ -45,6 +45,7 @@ BADGE_RELEASE_324 = (
 # Previous, equal-length installations are valid inputs only. Neither these
 # hashes nor the optional Bot provider authorize a startup write.
 LEGACY_RAIL = frozenset((
+    '104c6294338dcdd469047d95e6e1317709ca621b7ac503d3d66eff389c7b6dd3',
     'e88a37283d67c3fd0bc160b0e095add6aec933279c11dbc57b894f1746a1e0ff',
     '4754b63ec01dff4d4f1194fb298af97bd155cc405ee47b39fd234540273f9293',
     '4e95ff407b88b4717a2e47e9ec594156fba3f4ed269d8bb74a7e2e73406dfc64',

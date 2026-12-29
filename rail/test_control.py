@@ -157,6 +157,23 @@ class CombinedGrant(Fixture):
     def enable(self,**changes):
         return action(self.ctrl,'enable-auto',self.b.hash,{**self.options,**changes},check=self.check)
 
+    def test_explicit_bridge_upgrade_preserves_consent(self):
+        old=self.enable()
+        before=self.ctrl.consent()
+        options=dict(confirm=True,generation=old['generation'],upgrade=True)
+        def upgrade(**changes):
+            return action(self.ctrl,'enable',old['hash'],{**options,**changes},
+                          check=lambda b,_:(self.data,dict(bridgeGen=self.gen,
+                              capabilities=dict(navigationBridge=True,ownerWindow=True))))
+        for patch in (dict(generation=-1),dict(clearDisabled=True),dict(confirm=False)):
+            with self.assertRaises(Incompatible):
+                upgrade(**patch)
+        result=upgrade()
+        self.assertTrue(result['capabilities']['ownerWindow'])
+        self.assertEqual(before,self.ctrl.consent())
+        with self.assertRaisesRegex(Incompatible,'upgrade unavailable'):
+            upgrade()
+
     def test_combined_default_then_upgrade_and_revoke(self):
         first=self.enable()
         self.assertTrue(first['active'])

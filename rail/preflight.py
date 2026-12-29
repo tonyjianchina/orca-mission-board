@@ -12,7 +12,7 @@ from discover import (Build, Incompatible, require, sha, companion, encode, inje
 
 HERE=Path(__file__).resolve().parent
 ANALYZER=HERE/'vendor/analyzer.cjs'
-GENERATOR='1.6.0'
+GENERATOR='1.6.3'
 RESULTS=('protocolFetchResult','reactEntryResult','navigationResult','coldStartResult')
 
 
@@ -131,4 +131,4 @@ for(let i=0;i<2;i++) {
         require(time.monotonic()<=deadline,'preflight timeout')
         if trial:
             trial(root,b,graph,bindings)
-        return candidate,dict(bridgeGen=gen,capabilities=dict(navigationBridge=True,readSync=bool(bindings.get('focus'))))
+        return candidate,dict(bridgeGen=gen,capabilities=dict(navigationBridge=True,ownerWindow=True,readSync=bool(bindings.get('focus'))))

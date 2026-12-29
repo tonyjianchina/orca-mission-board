@@ -110,6 +110,83 @@ async function verify(source=sample(),b=fixture) {
     }
     count++
   }
+  // Real ticket, two windows. After reveal, only the owning window has a tab.
+  for(const [name,expected] of [
+    ['workspace','opened-owner'],['split','opened-owner'],['return to main','opened-owner'],
+    ['other host','tab-missing'],['other session','tab-missing'],['self','tab-missing'],
+    ['no owner api','tab-missing'],['refused','failed'],['early blur','cancelled'],
+    ['user input','cancelled'],['lookup failed','tab-missing'],['remote','opened-owner'],
+    ['two owners','ambiguous'],['local after refresh','opened'],
+    ['legacy tab','opened-owner'],['session takes precedence','tab-missing'],
+    ['split in sender','tab-missing'],['owner exception','failed'],['malformed reply','failed'],
+    ['slow owner','timeout'],['slow switch','timeout'],['disposed','cancelled'],
+    ['wrong revealed session','failed'],['editor link','opened-owner']
+  ]) {
+    const host=name==='remote'?'peer A':'local',hostId=host==='local'?'local':'runtime:peer%20A'
+    const id=hostId+'|W',key=name==='return to main'?'detached':'main'
+    const ownerByWorkspace={},splitByWorkspace={}
+    const split=session=>({windowKey:'detached',agentSessionIds:[session],tabIds:['T']})
+    if(name==='split') splitByWorkspace[id]=[split('S')]
+    else if(name==='legacy tab') splitByWorkspace[id]=[{windowKey:'detached',tabIds:['structured-agent-session-S']}]
+    else if(name==='session takes precedence') splitByWorkspace[id]=[{...split('X'),tabIds:['agent-session:S']}]
+    else if(name==='split in sender') {
+      ownerByWorkspace[id]='detached'
+      splitByWorkspace[id]=[{...split('S'),windowKey:'main'}]
+    }
+    else if(name==='two owners') splitByWorkspace[id]=[split('S'),{...split('S'),windowKey:'second'}]
+    else if(name==='other session') splitByWorkspace[id]=[split('X')]
+    else if(name==='other host') ownerByWorkspace['runtime:other|W']='detached'
+    else if(name!=='return to main') ownerByWorkspace[id]=name==='self'?key:'detached'
+    let live=true,clock=Date.now()
+    const hang=()=>new Promise(()=>{})
+    const events={},calls=[],doc={visibilityState:'visible'}
+    const win={addEventListener(k,fn){events[k]=fn},removeEventListener(k){delete events[k]}}
+    const blur=()=>events.blur({type:'blur',target:win})
+    if(name!=='no owner api') win.api={ownership:{windowKey:key,get:async()=>{
+      if(name==='slow owner') return hang()
+      if(name==='disposed') live=false
+      if(name==='lookup failed') throw Error('unavailable')
+      if(name==='early blur') blur()
+      return {ownerByWorkspace,splitByWorkspace,claims:[]}
+    },select:async(ref,opts)=>{
+      calls.push([ref.hostId,ref.workspaceKey,opts.tabId,opts.focus])
+      if(name==='owner exception') throw Error('closed')
+      if(name==='malformed reply') return {ok:1}
+      if(name==='slow switch') return hang()
+      if(name==='refused') return {ok:false}
+      if(name==='user input') events.keydown({type:'keydown'})
+      blur()
+      doc.visibilityState='hidden'
+      events.visibilitychange({type:'visibilitychange'})
+      return {ok:true}
+    }}}
+    const state={unifiedTabsByWorktree:{},getActiveTab(){return this.active}}
+    const deps={[b.reveal]:async()=>({sessionId:name==='wrong revealed session'?'X':'S',worktreeId:'W'}),[b.inventory]:{refresh:async()=>{
+      if(name==='local after refresh')state.unifiedTabsByWorktree.W=[
+        {id:'T',worktreeId:'W',entityId:'S',contentType:'agent-session',executionHostId:'local'}]
+    }}}
+    const globals={window:win,document:doc,load:async()=>deps,Date:{now:()=>clock},
+      setTimeout(fn,ms){clock+=ms;queueMicrotask(fn)}}
+    let activated=0,claim,finish,result
+    const api=vm.runInNewContext(code,globals)({getState:()=>state},id=>{
+      activated++;state.activeWorktreeId=id;return true
+    },(_,t)=>t.executionHostId,()=>{state.active=state.unifiedTabsByWorktree.W[0];return true},null,new Map)
+    const panel={id:'source',surface:name==='editor link'?'editor':'panel'}
+    const tickets=pairedNavigation({panels:{handle:(_,h)=>claim=h},commands:{register:(_,h)=>finish=h},
+      host:{call:async()=>{}}})
+    const {ticket}=tickets.open(host,{id:name==='editor link'?null:'stale',session:'S'},panel)
+    const entry=panel.surface==='editor'?'readCustomEditorEntry':'readPanelEntry'
+    await api.navigateBoardTask({[entry]:async()=>({sessionToken:'x'}),
+      panelAction:async({params})=>({ok:true,value:{output:claim(params.input,{panel})}}),
+      invokeCommand:async({args})=>{result=args.result;finish(args)}},'local.mission-board',ticket,()=>live)
+    eq(result,expected,name)
+    const sent=expected==='opened-owner'||['refused','user input','owner exception','malformed reply','slow switch'].includes(name)
+    eq(JSON.stringify(calls),JSON.stringify(sent?[[hostId,'W','agent-session:S',true]]:[]),name)
+    eq(activated,name==='local after refresh'?1:0,name)
+    eq(Object.keys(events).length,0,name)
+    if(expected==='opened-owner')eq(await tickets.result(ticket),'已请求切换到原会话所在窗口',name)
+    count++
+  }
   return {cases:count,assertions}
 }
 module.exports={verify,factory,sample}

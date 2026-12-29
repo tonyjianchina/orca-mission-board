@@ -81,3 +81,27 @@ test('startup restores only an authorized, compatible forward upgrade',async()=>
     assert.deepEqual(calls,expected)
   }
 })
+
+test('upgrading a verified earlier bridge is explicit and preserves recovery preferences',async()=>{
+  for(const scope of ['revoked','auto-heal-mac']) {
+    const calls=[]
+    const prior={active:true,state:'recorded-installed',scope,qualified:true,hash:'A',
+      capabilities:{navigationBridge:true},generation:2}
+    const rail=railController(async(mode,hash,opts)=>{
+      if(mode==='audit'||mode==='coordinate')return prior
+      calls.push(mode)
+      assert.equal(hash,'A')
+      assert.equal(opts.clearDisabled,undefined)
+      return {...prior,hash:'B',capabilities:{navigationBridge:true,ownerWindow:true}}
+    })
+    await rail.status()
+    const upgrade={action:'upgrade',confirm:true,hash:'A',generation:2}
+    for(const patch of [{generation:1},{hash:'wrong'},{action:'enable-auto'},{confirm:false}])
+      await assert.rejects(rail.change({...upgrade,...patch}))
+    assert.deepEqual(calls,[])
+    await rail.change(upgrade)
+    assert.deepEqual(calls,['enable'])
+    assert.equal((await rail.status()).scope,scope)
+    await assert.rejects(rail.change({...upgrade,hash:'B'}))
+  }
+})

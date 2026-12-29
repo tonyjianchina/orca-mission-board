@@ -127,6 +127,12 @@ def action(control,mode,expected=None,options=None,check=preflight,notify=progre
     if mode=='enable':
         require(o.get('confirm') is True,'confirmation required')
     require(b.classify(control.read('ledger'))!='unrecognized-reconstructable','explicit restore required')
+    if mode=='enable' and o.get('upgrade') is True:
+        row=control.active(b)
+        caps=(row or {}).get('capabilities') or {}
+        require(caps.get('navigationBridge') and not caps.get('ownerWindow') and
+                type(o.get('generation')) is int and generation==o['generation'] and
+                not o.get('clearDisabled') and not combined,'navigation upgrade unavailable')
     if mode=='enable' and o.get('clearDisabled') is True:
         with control.lock():
             require(o.get('interactive') is True and o.get('confirm') is True and

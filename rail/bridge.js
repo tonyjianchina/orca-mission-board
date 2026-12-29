@@ -33,12 +33,13 @@ function watchBoardReads(store,plugins,pluginKey) {
 async function navigateBoardTask(plugins,pluginKey,token,current) {
   if (!current() || document.visibilityState==='hidden') return
   const origin=__mbStore.getState()
-  let cancelled=false
+  let cancelled=false,transferring=false
   const stop=event=>{
+    if(transferring && (event?.type==='blur'||event?.type==='visibilitychange')) return
     if(event?.type==='blur' && event.target!==window) return
     cancelled=true
   }
-  const valid=()=>!cancelled && current() && document.visibilityState!=='hidden'
+  const valid=()=>!cancelled && current() && (transferring || document.visibilityState!=='hidden')
   const events=['pointerdown','keydown','blur','visibilitychange']
   for(const name of events) window.addEventListener(name,stop,true)
   try {
@@ -51,7 +52,7 @@ async function navigateBoardTask(plugins,pluginKey,token,current) {
           state.activeWorkspaceExecutionHostId!==origin.activeWorkspaceExecutionHostId ||
           state.getActiveTab(state.activeWorktreeId)?.id!==origin.getActiveTab(origin.activeWorktreeId)?.id)
         stop()
-      result=await selectBoardTask(target,valid)
+      result=await selectBoardTask(target,valid,()=>{transferring=true})
     } finally {
       await plugins.invokeCommand({pluginKey,commandId:'navigatePaired',
         args:{generation,token,result:valid()?result:'cancelled'}})
@@ -61,7 +62,7 @@ async function navigateBoardTask(plugins,pluginKey,token,current) {
   }
 }
 
-async function selectBoardTask({host,worktree,session,requestStartedAt=Date.now()},current) {
+async function selectBoardTask({host,worktree,session,requestStartedAt=Date.now()},current,handoff=()=>{}) {
   const deadline=requestStartedAt+15000
   const local=host==='local', executionHostId=local?'local':'runtime:'+encodeURIComponent(host)
   const target=local?{kind:'local'}:{kind:'environment',environmentId:host}
@@ -90,6 +91,30 @@ async function selectBoardTask({host,worktree,session,requestStartedAt=Date.now(
     if(error) throw 'failed'
     return value
   }
+  // Only after reveal has confirmed the exact session and its current workspace.
+  // Orca filters foreign workspaces out of this renderer's tab inventory.
+  async function selectOwner() {
+    const api=window.api?.ownership
+    if(!api?.windowKey || typeof api.get!=='function' || typeof api.select!=='function') return 'tab-missing'
+    const snapshot=await limit(Promise.resolve().then(()=>api.get()).catch(()=>null))
+    if(!snapshot?.ownerByWorkspace) return 'tab-missing'
+    if(tabs(get()).length) return null
+    // Mirror Orca's host-scoped lookup. A detached tab overrides its workspace.
+    const key=executionHostId+'|'+worktree, tabId='agent-session:'+session
+    const groups=snapshot.splitByWorkspace?.[key]??[]
+    const matching=groups.filter(g=>g.agentSessionIds?.includes(session) ||
+      (g.agentSessionIds===undefined && (g.tabIds?.includes(tabId) ||
+        g.tabIds?.includes('structured-agent-session-'+session))))
+    if(matching.length>1) return 'ambiguous'
+    const owner=matching.length?matching[0].windowKey:(snapshot.ownerByWorkspace[key]??'main')
+    if(!owner || owner===api.windowKey) return 'tab-missing'
+    check()
+    // A successful selection can blur/hide the sender before the reply arrives.
+    // No more navigation after this point. Keep input and disposal cancellation.
+    handoff()
+    const reply=await limit(api.select({hostId:executionHostId,workspaceKey:worktree},{focus:true,tabId}))
+    return reply?.ok===true?'opened-owner':'failed'
+  }
   try {
     check()
     if(session && !tabs(initial).length) {
@@ -108,7 +133,10 @@ async function selectBoardTask({host,worktree,session,requestStartedAt=Date.now(
         if(result?.sessionId!==session || !result.worktreeId) return 'failed'
         worktree=result.worktreeId
         await limit(mod.__MB_INVENTORY__.refresh(result,target,{current:()=>valid() && Date.now()<deadline}))
-        if(!tabs(get()).length) return 'tab-missing'
+        if(!tabs(get()).length) {
+          const result=await selectOwner()
+          if(result) return result
+        }
       }
     }
     check()

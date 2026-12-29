@@ -1,3 +1,9 @@
+# v1.6.3 (unreleased)
+
+- Route Original chat to the existing Orca window when the workspace or chat tab has been opened separately. Check the host and session before switching windows.
+- Choose **Update cross-window navigation** in **Shortcut & diagnostics** to update an existing integration without changing recovery settings. Reload the window containing the board after the update.
+- Include the independent App Rail button from 1.6.1 and the recovery options from 1.6.2.
+
 # v1.6.2 (unreleased)
 
 - The primary exact navigation button now enables navigation and automatic recovery on this Mac in one step. Recovery applies to compatible Orca 1.4.x upgrades. The separate one-build option remains available.

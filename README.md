@@ -43,6 +43,8 @@ Starting in v1.6.2, open **Shortcut & diagnostics** and select **Enable exact na
 
 Choose **Enable for this build only** for a single installation. Updating the plugin preserves earlier choices, including revocations. If exact navigation is already active, choose **Allow automatic recovery after upgrades** to opt in without reinstalling it.
 
+In v1.6.3, **Original chat** asks Orca to select the chat in the window that owns its workspace or detached tab. If exact navigation was already enabled, choose **Shortcut & diagnostics → Update cross-window navigation**, then **View → Reload** in the board window. This preserves the current recovery preference.
+
 Recovery requires a strictly newer Orca 1.4.x release, a qualified Electron and generator pair, matching plugin identity and permissions, and all profiles enabled. Reinstalls, downgrades or uncertain continuity pause automatic recovery. Same-version replacements and external removal require explicit action. Orca 1.5.x, 2.x and unqualified runtimes stay in basic mode. This release installs no login item or additional Bot badge patch.
 
 **Changing the renderer makes strict application signature verification fail.** Python 3.9+ verifies a temporary factory copy first. Control records and read-only backups live under `~/Library/Application Support/orca/mission-board/rail-state/`. Use **Revoke and restore** before uninstalling. Revocation survives a failed restore. A recognized grouping preference or independent badge modification is preserved and may still affect signature checks.

@@ -207,6 +207,7 @@ const messages = {
   "数据不完整，请先刷新": "Incomplete data. Refresh first.",
   "已请求打开任务看板": "Opening Mission Board",
   "无法定位已安装的任务看板": "Cannot locate the installed plugin.",
+  "已请求切换到原会话所在窗口": "Requested a switch to the original chat window",
   "已在本机打开原会话": "Chat opened locally",
   "当前窗口找不到对应工作区，请检查侧栏中的主机连接": "Check the host connection. Workspace not found in this window.",
   "该主机不支持打开原会话": "This host cannot reopen the chat.",
