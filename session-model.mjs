@@ -58,7 +58,6 @@ async function checkAgent(run,host,worktree,choice) {
   if (row.error || row.unavailable || row.origin==='unknown')
     throw Error('目标 Agent 的模型目录不可用，未切换。请检查账号或连接后重试。')
   if (!supports(row.models,choice)) throw Error(changed)
-  return row.models.find(m=>m.id===choice.model)
 }
 
 async function homeOf(task,run) {
@@ -173,13 +172,14 @@ export function sessionModels(bridge,lock,run=cli) {
         if (cross) {
           // A session-scoped modelCatalog lists the current provider only.
           // Recheck the target against Orca's chat catalog for this worktree.
-          const item=await checkAgent(run,task.host,place.worktreeId,input)
+          await checkAgent(run,task.host,place.worktreeId,input)
           const home=await homeOf(task,run)
           if (home===null) throw Error('无法确认 Bot 主会话，不能切换 Agent')
           if (home && input.confirmHome!==true) throw Error('请确认更改 Bot 默认 Agent')
           const staged=current.staged?.agent===agent ? current.staged : null
           const prior=staged?.options?.model===model ? staged.options : null
-          const targetSelection={agent,options:{...prior,...options},...item.label && {modelLabel:item.label},
+          // The host resolves its own label. It rejects display fields on writes.
+          const targetSelection={agent,options:{...prior,...options},
             ...staged?.permissionMode && {permissionMode:staged.permissionMode}}
           await write('setTargetSelection',{targetSelection},s=>s.staged?.agent===agent &&
             Object.entries(options).every(([k,v])=>s.staged.options?.[k]===v))

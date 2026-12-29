@@ -50,7 +50,10 @@ function harness(config={}) {
       if (method==='agentSession.modelCatalog') return params.agent==='codex'?{models:currentModels}:{}
       if (config.mutate) return config.mutate(live,params)
       if (method==='agentSession.setOption') live[params.key]=params.value
-      else if (method==='agentSession.setTargetSelection') live.stagedTargetSelection=params.targetSelection
+      else if (method==='agentSession.setTargetSelection') {
+        const target=params.targetSelection
+        live.stagedTargetSelection=target && {...target,modelLabel:'Host label'}
+      }
       else throw Error('unexpected RPC')
       return {ok:true}
     }
@@ -120,9 +123,13 @@ test('cross-agent staging, owner Home confirmation, chat-only catalog and explic
   await assert.rejects(h.apply(before,change),/确认更改 Bot/)
   assert.equal(h.live.stagedTargetSelection,undefined)
   const acknowledged=await h.apply(before,{...change,confirmHome:true})
+  // Orca 1.4.326's request schema is strict. modelLabel is host output only.
+  const write=h.calls.find(c=>c.method==='agentSession.setTargetSelection')
+  assert.deepEqual(write.params.targetSelection,{agent:'other',options:{model:'c',effort:'max'}})
   assert.equal(acknowledged.agent,'codex')
   assert.equal(acknowledged.staged.agent,'other')
   assert.equal(acknowledged.staged.model,'c')
+  assert.equal(acknowledged.staged.label,'Host label')
   const cancelled=await h.apply(acknowledged,{cancel:true})
   assert.equal(cancelled.staged,null)
   assert.equal(h.live.stagedTargetSelection,null)
