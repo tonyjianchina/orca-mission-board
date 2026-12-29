@@ -731,3 +731,18 @@ body:has(:is(#sidebarGrip,#drawerGrip).dragging) {user-select:none;cursor:col-re
 .diagram-viewer .diagram-scroll svg {display:block;max-width:none;height:auto;margin:auto}
 .chat-document .html-preview {padding:12px;max-height:320px;overflow:auto;background:white;color:#222}
 .chat-document [hidden] {display:none!important}
+
+#railOffer {padding:9px var(--gutter);background:var(--selection);border-top:1px solid var(--line);font-size:12px}
+#railNote {flex:1 1 240px;color:var(--copy)}
+#railClose {border:0;font-size:16px;color:var(--sub)}
+#railToggle {color:var(--blue)}
+#railResult {color:var(--sub)}
+:lang(en).lane.done .lane-head {flex-wrap:wrap;gap:3px 6px}
+@container board (max-width:1000px) {
+  :lang(en).lane.done .lane-title {font-size:13px;gap:4px}
+  :lang(en).lane.done .mark-all {font-size:11px}
+}
+@media (max-width:420px) {
+  :lang(en) #stats button {gap:2px;padding-inline:2px;font-size:10px}
+  :lang(en) #stats .dot {display:none}
+}

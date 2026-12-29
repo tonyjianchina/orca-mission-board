@@ -1,13 +1,14 @@
+import {t} from './locale.js'
 import {$} from './dom.js'
 
 export function setupSidebars(request,message) {
   setupGrip(request,message,{
-    id:'sidebar',label:'左侧栏',direction:1,minimum:168,defaultWidth:228,
+    id:'sidebar',label:t('左侧栏'),direction:1,minimum:168,defaultWidth:228,
     maximum:()=>Math.max(168,Math.min(420,Math.floor(window.innerWidth * .44)))
   })
   // Zero leaves the responsive CSS default in control, including after reset.
   return setupGrip(request,message,{
-    id:'drawer',label:'详情栏',direction:-1,minimum:280,defaultWidth:0,
+    id:'drawer',label:t('详情栏'),direction:-1,minimum:280,defaultWidth:0,
     maximum:()=>Math.max(1,window.innerWidth-32)
   })
 }
@@ -35,7 +36,7 @@ function setupGrip(request,message,{id,label,direction,minimum,defaultWidth,maxi
     grip.setAttribute('aria-valuemin',Math.min(minimum,maximum()))
     grip.setAttribute('aria-valuemax',maximum())
     grip.setAttribute('aria-valuenow',current)
-    grip.setAttribute('aria-valuetext',current+' 像素')
+    grip.setAttribute('aria-valuetext',current+t(' 像素'))
   }
 
   function restore(width) {
@@ -47,7 +48,7 @@ function setupGrip(request,message,{id,label,direction,minimum,defaultWidth,maxi
   function save(width) {
     edited = true
     restore(width)
-    request(key,width).catch(()=>message('未能保存'+label+'宽度'))
+    request(key,width).catch(()=>message(t('未能保存')+label+t('宽度')))
   }
 
   function cancel() {
@@ -101,7 +102,7 @@ function setupGrip(request,message,{id,label,direction,minimum,defaultWidth,maxi
   refresh()
   request(key).then(width=>{
     if (!edited) restore(width)
-  }).catch(()=>message('未能读取'+label+'宽度'))
+  }).catch(()=>message(t('未能读取')+label+t('宽度')))
   return {refresh,cancel,sync(width) {
     edited = true
     restore(width)

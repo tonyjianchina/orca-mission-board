@@ -17,6 +17,7 @@ import tempfile
 
 APP = Path('/Applications/Orca.app')
 BACKUPS = Path.home()/'Documents/备份/Orca/mission-board'
+PANEL_BACKUPS = Path.home()/'Library/Application Support/orca/mission-board/rail-backups'
 IDENT = r'[a-zA-Z_$][a-zA-Z0-9_$]*'
 START = '/*mission-board:rail-v2*/'
 END = '/*mission-board:end*/'
@@ -99,7 +100,20 @@ LEGACY_RAIL = frozenset((
 LEGACY_BADGE_324 = '00ab9dce1c7d681327104baf89a051aaa13481783bea4e7d4388b9e0d14f3984'
 # test_loader.py replays both 324 grouping variants with and without the
 # optional provider. A packaged worker needs no Electron QA installation.
-APPROVED_RELEASES = frozenset((AIR_TRIAL,PRO_GROUPED,BADGE_RAIL_324,BADGE_GROUPED_324))
+# Entry only. The 324 native store and navigation bindings are version-specific.
+RAIL_326 = (
+    '1.4.326', RUNTIME,
+    '1a9d4658e2ba8db40317c96b1f37415639e3266be4496da7cfe397de327af52d',
+    '6c4916d684d0318127edd20fc6e5efba75dc2a299445b3090bbdea24f25f982b',
+    'e88a37283d67c3fd0bc160b0e095add6aec933279c11dbc57b894f1746a1e0ff',
+)
+GROUPED_326 = (
+    *RAIL_326[:3],
+    '0d7688af862522a112539454cc84ca00757d8a3c96992296167d114a45c791e7',
+    '4754b63ec01dff4d4f1194fb298af97bd155cc405ee47b39fd234540273f9293',
+)
+APPROVED_RELEASES = frozenset((AIR_TRIAL,PRO_GROUPED,BADGE_RAIL_324,BADGE_GROUPED_324,
+                               RAIL_326,GROUPED_326))
 
 
 class Incompatible(Exception):
@@ -615,6 +629,8 @@ def require_live_action(key,mode,verified=None):
         require(mode=='badges-remove' or (mode=='badges-trial' and home_air()) or
                 (mode=='badges-install' and matches_mac(os.environ.get('BOARD_INSTALL_MODEL',''),os.environ.get('BOARD_INSTALL_HOST',''))),
                 '原生角标操作与已核验的目标机器不匹配')
+    elif mode in ('enable','revert'):
+        require(key in APPROVED_RELEASES, '客户端不在已验证版本内')
     elif mode=='startup':
         require(key in APPROVED_RELEASES or key == verified,'此客户端与隔离验证结果不符')
     elif mode=='remove' and (key in APPROVED_RELEASES or key[0] != AIR_TRIAL[0]):
@@ -633,8 +649,9 @@ def paused(backups):
 def apply_change(record, output, backups, mode, hook=None, verified=None):
     version,target,file_id,original,context,base,patched = record
     if target.parents[6]==APP:
-        require(backups==BACKUPS and backups.resolve()==BACKUPS and
-                output==(base if mode in ('remove','badges-remove') else patched),
+        expected = PANEL_BACKUPS if mode in ('enable','revert') else BACKUPS
+        require(backups==expected and backups.resolve()==expected and
+                output==(base if mode in ('remove','badges-remove','revert') else patched),
                 '备份位置或写入目标异常')
         require_live_action(release_key(record),mode,verified)
     else:
@@ -693,6 +710,40 @@ def require_fixture(*paths):
     require(not FIXTURES.is_symlink() and all(
         p.resolve()==p.absolute() and p.resolve().is_relative_to(FIXTURES)
         for p in paths), '只允许在项目内的隔离副本写入')
+
+
+def panel_action(mode, expected=None, app=APP, backups=PANEL_BACKUPS):
+    # Separate from the legacy upgrade utility. No trial builds or downloads.
+    require(mode in ('audit','enable','revert'), '未知操作')
+    if app==APP:
+        require(backups==PANEL_BACKUPS and backups.resolve()==PANEL_BACKUPS, '备份位置异常')
+    else:
+        require_fixture(app,backups)
+
+    def inspect():
+        record = locate(app)
+        key = release_key(record)
+        require(key in APPROVED_RELEASES, '当前版本未适配')
+        raw,base,patched = record[3],record[5],record[6]
+        require(raw in (base,patched) or sha(raw) in LEGACY_RAIL, '未知的活动栏资源')
+        check_module(patched)
+        return record,dict(version=key[0],hash=sha(raw),
+                           state='present' if raw==patched else 'available')
+    record,info = inspect()
+    if mode=='audit':
+        return info
+    require(expected==info['hash'] and (mode=='enable')==(info['state']=='available'),
+            '活动栏状态已变化')
+    backups.mkdir(mode=0o700,parents=True,exist_ok=True)
+    with (backups/'rail.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        record,current = inspect()
+        require(current==info, '活动栏状态已变化')
+        output = record[6] if mode=='enable' else record[5]
+        check_module(output)
+        apply_change(record,output,backups,mode)
+        return dict(version=info['version'],hash=sha(output),
+                    state='present' if mode=='enable' else 'available')
 
 
 def restore(app=APP,backups=BACKUPS,mode='check',hook=None):
@@ -764,10 +815,14 @@ def restore(app=APP,backups=BACKUPS,mode='check',hook=None):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
-    parser.add_argument('mode',nargs='?',choices=['check','verify','startup','trial','remove',
+    parser.add_argument('mode',nargs='?',choices=['audit','enable','revert','check','verify','startup','trial','remove',
                         'badges-check','badges-trial','badges-install','badges-remove'],default='check')
+    parser.add_argument('--expected')
+    args=parser.parse_args()
     try:
-        print(json.dumps(restore(mode=parser.parse_args().mode),ensure_ascii=False))
+        result = (panel_action(args.mode,args.expected) if args.mode in ('audit','enable','revert')
+                  else restore(mode=args.mode))
+        print(json.dumps(result,ensure_ascii=False))
     except Exception as error:
         reason = str(error) if isinstance(error,Incompatible) else type(error).__name__
         print(json.dumps({'state':'error','reason':reason},ensure_ascii=False))

@@ -1,9 +1,9 @@
 {
   "manifestVersion": 2,
   "id": "mission-board",
-  "name": "任务看板",
-  "version": "1.4.12",
-  "description": "按状态查看各主机的 Bot 事项、Agent 和工作区，可按主机、Bot 和项目切换分组。",
+  "name": "Mission Board · 任务看板",
+  "version": "1.5.0",
+  "description": "Track agents, reply to bots and read results across paired Macs. 跨主机查看任务、回复 Bot、阅读完成结果。",
   "engines": {
     "orca": ">=1.4.323"
   },
@@ -14,7 +14,7 @@
     "panels": [
       {
         "id": "board",
-        "title": "任务看板",
+        "title": "Mission Board · 任务看板",
         "icon": "layers",
         "entry": "panel/index.html",
         "whenHidden": "keep"
@@ -23,7 +23,7 @@
     "customEditors": [
       {
         "id": "wide",
-        "title": "任务看板",
+        "title": "Mission Board · 任务看板",
         "extensions": [
           ".orcaboard"
         ],
@@ -34,23 +34,23 @@
     "commands": [
       {
         "id": "showBoard",
-        "title": "打开跨主机任务看板"
+        "title": "Open Mission Board · 打开跨主机任务看板"
       },
       {
         "id": "syncRead",
-        "title": "同步看板已读状态"
+        "title": "Sync read status · 同步看板已读状态"
       },
       {
         "id": "navigatePaired",
-        "title": "同步看板配对任务跳转"
+        "title": "Navigate to a paired task · 同步看板配对任务跳转"
       }
     ],
     "statusBarItems": [
       {
         "id": "counts",
-        "text": "任务看板 …",
+        "text": "Mission Board …",
         "icon": "layers",
-        "tooltip": "打开跨主机任务看板",
+        "tooltip": "Mission Board · 任务看板",
         "alignment": "left",
         "command": "showBoard"
       },
@@ -73,5 +73,23 @@
       "kind": "storage:own"
     }
   ],
-  "publisher": "tonyjianchina"
+  "publisher": "tonyjianchina",
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "Mission Board showing work across three Macs"
+  },
+  "screenshots": [
+    {
+      "path": "assets/board.png",
+      "alt": "Four task columns beside the host and project directory",
+      "caption": "Filter tasks by host, project, status or unread results."
+    },
+    {
+      "path": "assets/detail.png",
+      "alt": "A review request with the reply box open beside the board",
+      "caption": "Read details and reply without leaving the board."
+    }
+  ]
 }

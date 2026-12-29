@@ -1,11 +1,9 @@
-// The installed plugin is immutable. Prepare pinned build tools in a private
+// The installed plugin is immutable. Only reuse existing pinned tools in a private
 // cache, then load the verified local renderer in this child process only.
-import {execFile} from 'node:child_process'
 import {createHash} from 'node:crypto'
-import {access,copyFile,mkdir,mkdtemp,readFile,rename,rm} from 'node:fs/promises'
+import {access,readFile} from 'node:fs/promises'
 import {homedir} from 'node:os'
-import {dirname,join} from 'node:path'
-import {promisify} from 'node:util'
+import {join} from 'node:path'
 import {createRenderer} from './render.mjs'
 
 async function dependencies() {
@@ -13,28 +11,8 @@ async function dependencies() {
   const key = createHash('sha256').update(lock).digest('hex')
   const cache = join(homedir(),'Library/Caches/orca-mission-board')
   const dest = join(cache,process.platform+'-'+process.arch+'-'+key)
-  await mkdir(cache,{recursive:true,mode:0o700})
-  try {
-    await access(join(dest,'node_modules'))
-    return dest
-  } catch { /* Cold start. Publish only a completed install. */ }
-  const temp = await mkdtemp(join(cache,'install-'))
-  try {
-    for (const file of ['package.json','package-lock.json']) {
-      await copyFile(join(import.meta.dirname,file),join(temp,file))
-    }
-    await promisify(execFile)(join(dirname(process.execPath),'npm'),[
-      'ci','--ignore-scripts','--no-audit','--no-fund','--prefer-offline',
-      '--registry=https://registry.npmjs.org/','--fetch-retries=1','--fetch-timeout=20000'
-    ],{cwd:temp,timeout:90000})
-    try { await rename(temp,dest) } catch (err) {
-      if (!['ENOTEMPTY','EEXIST'].includes(err.code)) throw err
-      await access(join(dest,'node_modules'))
-    }
-    return dest
-  } finally {
-    await rm(temp,{recursive:true,force:true})
-  }
+  await access(join(dest,'node_modules'))
+  return dest
 }
 
 process.on('disconnect',()=>process.exit())

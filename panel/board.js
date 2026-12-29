@@ -1,3 +1,5 @@
+import {t,english,locale,translateShell} from './locale.js'
+import {railControls} from './rail.js'
 import {initial,select,short,lanes,fullyReplied,unansweredChoices,directoryFor} from './filter.js'
 import {$,active,button,el} from './dom.js'
 import {navigation} from './navigation.js'
@@ -6,10 +8,19 @@ import {handleLinks,linkedText,webAddress} from './rich-text.js'
 import {clearImages,displayImages,previewImages} from './images.js'
 import {detailDocuments,linkTaskFiles} from './documents.js'
 
+translateShell()
 const views = {status:{...initial,mode:'status'},group:{...initial}}
 let state = views.group
 const api = window.orca
-const request = (name,input=null) => api.plugin.request(name,input,{timeoutMs:30000})
+async function request(name,input=null) {
+  try {
+    const value = await api.plugin.request(name,input,{timeoutMs:30000})
+    return ['reply','jump','jumpResult','wide','openTaskFile'].includes(name) && typeof value==='string' ? t(value) : value
+  } catch (error) {
+    throw new Error(t(error.message))
+  }
+}
+const displayRail = railControls(request)
 const editor = !!api.document
 let board, selected, detail, hosts, toastTimer, loading, pendingLoad
 // The native bundle is built from the installed Orca release on this machine.
@@ -25,8 +36,8 @@ api.plugin.on('drawer-width',drawerSize.sync)
 let sending = false
 let lastError = ''
 handleLinks($('drawer'),api,message)
-const time = at => new Date(at).toLocaleTimeString('zh-CN',{hour12:false})
-const fullTime = at => new Date(at).toLocaleString('zh-CN',{hour12:false})
+const time = at => new Date(at).toLocaleTimeString(locale,{hour12:false})
+const fullTime = at => new Date(at).toLocaleString(locale,{hour12:false})
 
 function message(text,origin) {
   if (origin && origin===selected) { feedback(text); return }
@@ -41,7 +52,7 @@ async function action(name,input,control) {
   control.disabled = true
   try {
     if (name!=='jump') return message(await request(name,input),origin)
-    message('正在定位…',origin)
+    message(t('正在定位…'),origin)
     let result = await request(name,{...input,tickets:true})
     while (result?.ticket) {
       await new Promise(resolve=>setTimeout(resolve,250))
@@ -56,10 +67,10 @@ async function action(name,input,control) {
 function relative(at) {
   if (!at) return ''
   const min = Math.floor((Date.now()-at)/60000)
-  if (min<1) return '刚刚'
-  if (min<60) return min+'分'
-  if (min<1440) return Math.floor(min/60)+'时'
-  return Math.floor(min/1440)+'天'
+  if (min<1) return t('刚刚')
+  if (min<60) return min+t('分')
+  if (min<1440) return Math.floor(min/60)+t('时')
+  return Math.floor(min/1440)+t('天')
 }
 function change(patch) {
   closeDetail(false)
@@ -104,7 +115,7 @@ function controls(counts) {
     if (!b) {
       b = button(k,'',()=>locateLane(k))
       if (k==='unread') {
-        b.append(el('i','bell'),'未读',el('b',''))
+        b.append(el('i','bell'),t('未读'),el('b',''))
       } else {
         const label = ['needs','running'].includes(k) ? lanes[k] : short[k]
         b.append(el('span','dot'),el('span','stat-label',label),el('b',''))
@@ -112,38 +123,38 @@ function controls(counts) {
       }
       $('stats').append(b)
     }
-    b.title = state.lane===k ? '返回全部状态' : '只看'+lanes[k]
+    b.title = state.lane===k ? t('返回全部状态') : t('只看')+lanes[k]
     b.querySelector('b').textContent = counts[k]
     b.setAttribute('aria-label',lanes[k]+' '+counts[k])
     b.classList.toggle('zero',!counts[k])
     active(b,state.lane===k)
   }
-  $('density').querySelector('span').textContent = state.row?'卡片':'单行'
-  $('density').title = state.row?'切换到信息卡片':'切换到紧凑单行'
+  $('density').querySelector('span').textContent = state.row?t('卡片'):t('单行')
+  $('density').title = state.row?t('切换到信息卡片'):t('切换到紧凑单行')
   $('density').setAttribute('aria-label',$('density').title)
 }
 function startTime(schedule,compact=state.row) {
   const at = schedule?.at
   if (!at) {
-    return el('span','start',schedule?.unavailable ? '排期读取失败' : '开始时间待定')
+    return el('span','start',schedule?.unavailable ? t('排期读取失败') : t('开始时间待定'))
   }
   const start = new Date(at)
   const today = new Date()
   const tomorrow = new Date(today)
   tomorrow.setDate(today.getDate()+1)
   const month = start.getMonth()+1
-  let day = month+'月'+start.getDate()+'日'
-  if (start.toDateString()===today.toDateString()) day = '今天'
-  else if (start.toDateString()===tomorrow.toDateString()) day = '明天'
+  let day = english ? start.toLocaleDateString(locale,{month:'short',day:'numeric'}) : month+'月'+start.getDate()+'日'
+  if (start.toDateString()===today.toDateString()) day = t('今天')
+  else if (start.toDateString()===tomorrow.toDateString()) day = t('明天')
   else if (compact) day = month+'/'+start.getDate()
-  else if (start.getFullYear()!==today.getFullYear()) day = start.getFullYear()+'年'+day
-  const clock = start.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+  else if (start.getFullYear()!==today.getFullYear()) day = english ? day+', '+start.getFullYear() : start.getFullYear()+'年'+day
+  const clock = start.toLocaleTimeString(locale,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
   const stamp = el('time','start',schedule.due ? clock : day+' '+clock)
   stamp.dateTime = start.toISOString()
-  const label = schedule.due ? '计划时间已到' : '下次开始'
+  const label = schedule.due ? t('计划时间已到') : t('下次开始')
   stamp.title = label+' '+fullTime(at)
   if (!compact) stamp.prepend(el('span','start-label',label+' '))
-  else if (schedule.due) stamp.append(' 已到')
+  else if (schedule.due) stamp.append(t(' 已到'))
   return stamp
 }
 function card(r) {
@@ -160,23 +171,23 @@ function card(r) {
     openDetail(r,event.target.closest('button') || title)
   }
   const start = r.lane==='waiting' && !r.replied ? startTime(r.schedule) : null
-  title.title = [r.title,start?.title || start?.textContent,r.context,r.note,r.hint].filter(Boolean).join('\n')
-  title.setAttribute('aria-label',(unread?'未读 · ':'')+r.title)
+  title.title = [r.title,start?.title || start?.textContent,r.context,r.note,t(r.hint)].filter(Boolean).join('\n')
+  title.setAttribute('aria-label',(unread?t('未读 · '):'')+r.title)
   if (unread) title.prepend(el('i','bell'))
   const date = el('time','',relative(r.at))
-  if (r.at) date.title = (start?'最近更新 ':'')+fullTime(r.at)
+  if (r.at) date.title = (start?t('最近更新 '):'')+fullTime(r.at)
   const parts = []
   const chip = el('span','host',host.short)
   chip.title = host.name
   parts.push(chip)
   if (r.owner && r.owner!==r.title) {
     const owner = el('span','owner',r.owner)
-    owner.title = (r.source==='bot'?'Bot · ':'项目 · ')+r.owner
+    owner.title = (r.source==='bot'?'Bot · ':t('项目 · '))+r.owner
     parts.push(owner)
   }
-  if (r.replied && r.lane==='waiting' && state.row) parts.push(el('span','hint','已回复'))
-  else if (r.hint==='计划' || r.hint==='Agent 待处理') parts.push(el('span','hint',r.hint))
-  if (r.read) parts.push(el('span','read-label','✓ 已读'))
+  if (r.replied && r.lane==='waiting' && state.row) parts.push(el('span','hint',t('已回复')))
+  else if (r.hint==='计划' || r.hint==='Agent 待处理') parts.push(el('span','hint',t(r.hint)))
+  if (r.read) parts.push(el('span','read-label',t('✓ 已读')))
   const meta = el('div','meta')
   meta.append(...parts)
   let bottom = item
@@ -196,14 +207,14 @@ function card(r) {
     item.append(bottom)
   }
   if (r.lane==='needs') {
-    const handle = el('button','handle','处理')
+    const handle = el('button','handle',t('处理'))
     handle.setAttribute('aria-controls','drawer')
-    handle.setAttribute('aria-label','处理 · '+r.title)
+    handle.setAttribute('aria-label',t('处理 · ')+r.title)
     bottom.append(handle)
   }
   if (r.jump) {
-    const go = button('go','直达 ↗',()=>action('jump',{id:r.id},go))
-    go.title = '直达 · '+host.name
+    const go = button('go',t('直达 ↗'),()=>action('jump',{id:r.id},go))
+    go.title = t('直达 · ')+host.name
     go.setAttribute('aria-label',go.title+' · '+r.title)
     bottom.append(go)
   }
@@ -220,39 +231,39 @@ function group({lane,title,rows},unread=[]) {
       document.querySelector('.lane.'+lane+' .lane-title').focus({preventScroll:true})
       locateLaneInView(lane)
     })
-    focus.title = state.lane ? '返回全部状态' : '只看'+title
+    focus.title = state.lane ? t('返回全部状态') : t('只看')+title
     focus.setAttribute('aria-pressed',String(!!state.lane))
     const onlyUnread = state.lane==='unread'
     focus.append(el('span',onlyUnread?'bell':'signal'),title,el('small','',onlyUnread?unread.length:rows.length))
-    if (state.lane) focus.append(el('span','back','返回四列'))
+    if (state.lane) focus.append(el('span','back',t('返回四列')))
     head.append(focus)
     if (lane==='done' && unread.length) {
-      const all = button('mark-all','全部已读',()=>markRead(unread,all))
-      all.title = '标记当前筛选范围内的 '+unread.length+' 个结果为已读'
+      const all = button('mark-all',t('全部已读'),()=>markRead(unread,all))
+      all.title = t('标记当前筛选范围内的 ')+unread.length+t(' 个结果为已读')
       head.append(all)
     }
   }
   const cards = el('div','cards')
   for (const r of rows) cards.append(card(r))
   if (!rows.length) {
-    const blank = {needs:'暂无待处理任务',running:'暂无进行中的任务',waiting:'暂无等待或计划',done:'最近 24 小时暂无完成记录'}
+    const blank = {needs:t('暂无待处理任务'),running:t('暂无进行中的任务'),waiting:t('暂无等待或计划'),done:t('最近 24 小时暂无完成记录')}
     const filtered = state.host!=='all' || state.source!=='all' || state.owner || state.query.trim()
-    cards.append(el('div','empty',state.lane==='unread'?'暂无未读结果':filtered?'暂无匹配任务':blank[lane]))
+    cards.append(el('div','empty',state.lane==='unread'?t('暂无未读结果'):filtered?t('暂无匹配任务'):blank[lane]))
   }
   box.append(head,cards)
   return box
 }
 function health() {
-  const errors = board?.problems.map(p=>p.label+' · '+(p.at?'数据过期 '+time(p.at):'数据缺失')+' ('+p.code+')') || []
+  const errors = board?.problems.map(p=>p.label+' · '+(p.at?t('数据过期 ')+time(p.at):t('数据缺失'))+' ('+p.code+')') || []
   if (lastError) errors.unshift(lastError)
   if (board?.railNotice) errors.unshift(board.railNotice)
-  if (board && Date.now()-board.at>90000) errors.unshift('数据已过期，请刷新')
+  if (board && Date.now()-board.at>90000) errors.unshift(t('数据已过期，请刷新'))
   $('issues').textContent = errors.join('\n')
   $('issues').hidden = !errors.length
 }
 function render() {
   if (!board) return
-  hosts = new Map(board.hosts.map(h=>[h.id,{...h,short:h.id==='local'?'本机':h.name}]))
+  hosts = new Map(board.hosts.map(h=>[h.id,{...h,short:h.id==='local'?t('本机'):h.name}]))
   if (state.host!=='all' && !hosts.has(state.host)) state.host='all'
   const scope = directoryFor(board,state)
   if (state.owner && !scope.owners.has(state.owner)) state.owner = null
@@ -267,12 +278,12 @@ function render() {
   $('board').replaceChildren(grid)
   $('quiet').hidden = !quiet.length || !!state.lane
   const expanded = state.quiet
-  $('quiet').textContent = (expanded?'收起':'展开')+'静默工作区 '+quiet.length
+  $('quiet').textContent = (expanded?t('收起'):t('展开'))+t('静默工作区 ')+quiet.length
   $('quiet').setAttribute('aria-expanded',String(expanded))
   if (expanded && !$('quiet').hidden) $('board').append(group({lane:'quiet',title:lanes.quiet,rows:quiet}))
   if (prior) cardFor(prior)?.querySelector('.'+focused.className)?.focus({preventScroll:true})
   if (heading) grid.querySelector('.'+heading+' .lane-title')?.focus({preventScroll:true})
-  $('updated').textContent = time(board.at)+' 更新'
+  $('updated').textContent = english ? 'Updated '+time(board.at) : time(board.at)+' 更新'
   health()
   syncDetail()
 }
@@ -282,12 +293,16 @@ async function fetchBoard(refresh=false) {
   loading = true
   $('refresh').disabled = true
   try {
-    board = await request('snapshot',{refresh,mode:state.mode})
+    board = await request('snapshot',{refresh,mode:state.mode,locale})
+    if (english) for (const host of board.hosts) {
+      if (host.id==='local') host.name = host.name.replace(/^本机(?= |$)/,'Local')
+    }
+    displayRail(board.rail,board.railDismissed)
     lastError = ''
     render()
   } catch(error) {
-    lastError = (board?'数据过期':'数据缺失')+' · '+error.message
-    if (!board) $('board').textContent='点击刷新重试'
+    lastError = (board?t('数据过期'):t('数据缺失'))+' · '+error.message
+    if (!board) $('board').textContent=t('点击刷新重试')
     health()
     syncDetail()
   } finally {
@@ -309,7 +324,7 @@ function updatePreview(row) {
   $('stamp').title = row.at ? fullTime(row.at) : ''
   $('schedule').replaceChildren()
   if (row.lane==='waiting' && !row.replied) $('schedule').append(startTime(row.schedule,false))
-  const notes = {needs:'待你确认',running:'最新进展',waiting:'等待原因与计划',done:'完成结果'}
+  const notes = {needs:t('待你确认'),running:t('最新进展'),waiting:t('等待原因与计划'),done:t('完成结果')}
   const content = [detail.detail,$('description').textContent,detail.context,...detail.choices.map(d=>d.question)]
   $('progress').hidden = !row.note || content.some(text=>text?.includes(row.note))
   $('noteLabel').textContent = notes[row.lane] || ''
@@ -325,12 +340,12 @@ function pendingAnswers() {
 function syncCombined(locked,hidden) {
   const answers = detail.grouped && !hidden ? pendingAnswers() : []
   $('combined').hidden = !answers.length
-  $('recipient').textContent = answers.length ? '自由回复（单独发送）' : '自由回复'
+  $('recipient').textContent = answers.length ? t('自由回复（单独发送）') : t('自由回复')
   if (!answers.length) return
   const count = answers.filter(answer=>answer.picks.length).length
-  $('answerCount').textContent = '已选 '+count+'/'+answers.length+' 项'+(count && !sending ? ' · 未发送' : '')
+  $('answerCount').textContent = t('已选 ')+count+'/'+answers.length+t(' 项')+(count && !sending ? t(' · 未发送') : '')
   $('submitAll').disabled = locked || count!==answers.length
-  $('submitAll').textContent = answers.length>1 ? '一起提交' : '提交所选'
+  $('submitAll').textContent = answers.length>1 ? t('一起提交') : t('提交所选')
 }
 
 function syncJump(row) {
@@ -338,8 +353,8 @@ function syncJump(row) {
   jump.hidden = !row?.jump
   if (jump.hidden) return
   const kind = row.target ?? detail?.target
-  const target = {chat:'原会话 ↗',session:'原会话 ↗',bot:'Bot ↗'}[kind] || '工作区 ↗'
-  jump.textContent = (row.host==='local'?'':'配对主机 · ')+target
+  const target = {chat:t('原会话 ↗'),session:t('原会话 ↗'),bot:'Bot ↗'}[kind] || t('工作区 ↗')
+  jump.textContent = (row.host==='local'?'':t('配对主机 · '))+target
 }
 
 function syncDetail() {
@@ -364,7 +379,7 @@ function syncDetail() {
   if (row) {
     if (!row.number && $('title').textContent!==row.title) $('title').textContent = row.title
     $('phase').className = answered ? 'waiting' : row.lane
-    $('phase').textContent = answered ? '已回复' : lanes[row.lane]
+    $('phase').textContent = answered ? t('已回复') : lanes[row.lane]
   }
   const blocked = stale || !!lastError || board.problems.length>0 || Date.now()-board.at>90000
   if (!blocked && $('feedback').classList.contains('sync')) feedback('')
@@ -377,16 +392,16 @@ function syncDetail() {
   syncCombined(locked,stale || answered || !!detail.receipts.manual)
   const decisions = detail.choices.map((decision,index)=>{
     const available = selected.canReply && detail.available && decision.replies.length>0
-    let guide = decision.multi ? '可多选，选好后一次提交' : '点击选项，直接答复原会话'
-    if (detail.grouped) guide = decision.multi ? '可多选' : '单选'
-    if (!available) guide = decision.replies.length ? '请在原会话核对并作答' : '请用文字回复'
+    let guide = decision.multi ? t('可多选，选好后一次提交') : t('点击选项，直接答复原会话')
+    if (detail.grouped) guide = decision.multi ? t('可多选') : t('单选')
+    if (!available) guide = decision.replies.length ? t('请在原会话核对并作答') : t('请用文字回复')
     const receipt = detail.receipts[index]
     const disabled = locked || !detail.available || !selected.canReply || !!receipt
     const replied = receipt==='accepted' || detail.receipts.manual==='accepted' || (sameVersion && row.replied)
-    if (replied) guide = answered && detail.choices.length===1 ? '原会话已接收，等待处理' : '已回复'
-    else if (stale) guide = '任务已更新，请重新打开详情'
-    else if (receipt==='unknown') guide = '送达待核对，请查看原会话'
-    else if (receipt==='failed') guide = '提交失败，请重新打开详情核对'
+    if (replied) guide = answered && detail.choices.length===1 ? t('原会话已接收，等待处理') : t('已回复')
+    else if (stale) guide = t('任务已更新，请重新打开详情')
+    else if (receipt==='unknown') guide = t('送达待核对，请查看原会话')
+    else if (receipt==='failed') guide = t('提交失败，请重新打开详情核对')
     return {...decision,guide,disabled,hidden:replied || stale,picks:detail.picks[index],
       submit:decision.multi && available && !detail.grouped}
   })
@@ -402,10 +417,10 @@ function syncDetail() {
   if (blocked && !sending && (stale || selected.canReply)) {
     const received = Object.values(detail.receipts).includes('accepted')
     if (stale && (received || waiting)) {
-      feedback(row?.lane==='needs' ? '任务有新的待处理内容，请重新打开详情' : '原会话已接收，任务已更新',false,true)
+      feedback(row?.lane==='needs' ? t('任务有新的待处理内容，请重新打开详情') : t('原会话已接收，任务已更新'),false,true)
       return
     }
-    feedback(stale?'任务已更新，请重新打开详情':'数据不完整，请刷新后再答复',true,true)
+    feedback(stale?t('任务已更新，请重新打开详情'):t('数据不完整，请刷新后再答复'),true,true)
   }
 }
 
@@ -446,7 +461,7 @@ function decision(d,index) {
       }
     })
     const label = linkedText(el('span',''),option.label)
-    if (option.recommended) label.append(el('em','','推荐'))
+    if (option.recommended) label.append(el('em','',t('推荐')))
     if (option.detail) label.append(linkedText(el('small',''),option.detail))
     const icon = el('b','',i+1)
     icon.setAttribute('aria-hidden','true')
@@ -463,7 +478,7 @@ function decision(d,index) {
     options.append(line)
   }
   if (d.multi && available && !detail.grouped) {
-    section.append(button('submit-picks primary','提交所选',event=>{
+    section.append(button('submit-picks primary',t('提交所选'),event=>{
       if (event.isTrusted) submitPicks(index)
     }))
   }
@@ -492,7 +507,7 @@ function displayDetail(r,data,native) {
     const more = el('details','')
     more.open = true
     const body = el('div','')
-    more.append(el('summary','','查看问题背景'),body)
+    more.append(el('summary','',t('查看问题背景')),body)
     documents.show(body,data.context)
     context.replaceChildren(more)
   } else documents.show(context,data.context)
@@ -526,7 +541,7 @@ function displayDetail(r,data,native) {
       }
     })
     if (history) {
-      $('meta').textContent = [hosts.get(r.host).name,'#'+r.number,'最近图文'].join(' · ')
+      $('meta').textContent = [hosts.get(r.host).name,'#'+r.number,t('最近图文')].join(' · ')
       syncDetail()
     }
     return nativeCard
@@ -537,7 +552,7 @@ function displayDetail(r,data,native) {
   const replyCount = data.choices.length===1 && !data.choices[0].multi ? data.choices[0].replies.length : 0
   $('compose').classList.toggle('other',replyCount>0)
   $('compose').dataset.number = replyCount ? replyCount+1 : ''
-  $('reply').placeholder = replyCount ? '其他…' : '写下你的回复…'
+  $('reply').placeholder = replyCount ? t('其他…') : t('写下你的回复…')
   const description = data.detail || (r.context!==data.context ? r.context : '')
   documents.show($('description'),description,node=>linkTaskFiles(node,data.files,(file,button)=>{
     if (detail===data) return action('openTaskFile',{id:r.id,at:data.at,file},button)
@@ -547,17 +562,17 @@ function displayDetail(r,data,native) {
   documents.show($('criteria'),data.criteria)
   $('completion').hidden = !data.criteria || data.criteria===description
   $('completion').open = !data.choices.length && !description
-  if (data.children?.length) $('children').append(el('h3','','关联任务'))
+  if (data.children?.length) $('children').append(el('h3','',t('关联任务')))
   for (const [index,c] of (data.children || []).entries()) {
     const line = el('div','')
     line.append(el('span','',[short[c.lane],c.title].filter(Boolean).join(' · ')))
     if (c.jump) {
-      const b = button('','打开 ↗',()=>action('jump',{id:r.id,child:index},b))
+      const b = button('',t('打开 ↗'),()=>action('jump',{id:r.id,child:index},b))
       line.append(b)
     }
     $('children').append(line)
   }
-  if (data.receipts.manual) feedback(data.receipts.manual==='accepted'?'已提交到原会话':'请在原会话核对送达情况')
+  if (data.receipts.manual) feedback(data.receipts.manual==='accepted'?t('已提交到原会话'):t('请在原会话核对送达情况'))
   syncDetail()
   const visibleLinks = new Set([...$('askCard').querySelectorAll('a')].map(a=>a.href))
   for (const url of new Set((data.urls || []).map(webAddress))) {
@@ -620,7 +635,7 @@ async function openDetail(r,trigger,stepping=false) {
   $('askCard').classList.remove('ask')
   $('askAuthor').hidden = true
   $('phase').className = r.lane
-  $('phase').textContent = r.replied && r.lane==='waiting' ? '已回复' : lanes[r.lane]
+  $('phase').textContent = r.replied && r.lane==='waiting' ? t('已回复') : lanes[r.lane]
   $('stamp').textContent = relative(r.at)
   $('stamp').title = r.at ? fullTime(r.at) : ''
   const meta = [hosts.get(r.host).name,r.owner,r.number && '#'+r.number]
@@ -633,7 +648,7 @@ async function openDetail(r,trigger,stepping=false) {
   if (r.number) linkedText($('title'),r.title)
   else $('title').textContent = r.title
   feedback('')
-  $('context').textContent = '正在读取…'
+  $('context').textContent = t('正在读取…')
   $('children').replaceChildren()
   $('choices').replaceChildren()
   for (const id of ['combined','compose','background','completion','reading','progress']) $(id).hidden = true
@@ -643,7 +658,7 @@ async function openDetail(r,trigger,stepping=false) {
   try {
     const [data,native] = await Promise.all([request('detail',{id:r.id}),renderer])
     if (selected!==selection) return
-    if (data.at!==r.at || data.revision!==r.revision) throw new Error('任务已变化，请重新打开')
+    if (data.at!==r.at || data.revision!==r.revision) throw new Error(t('任务已变化，请重新打开'))
     displayDetail(r,data,native)
     if (r.lane==='done' && !r.read && data.lane==='done') {
       await markRead([r],null,selection)
@@ -661,10 +676,10 @@ async function submit(answer) {
   const manual = keys[0]==='manual'
   sending = true
   syncDetail()
-  feedback('正在提交…')
+  feedback(t('正在提交…'))
   try {
     const result = await request('reply',{id:row.id,at:row.at,version:current.version,
-      revision:current.revision,...answer,confirm:true})
+      revision:current.revision,...answer,confirm:true,locale})
     for (const key of keys) current.receipts[key] = 'accepted'
     if (manual) drafts.delete(draftKey(row))
     if (selected && draftKey(selected)===draftKey(row)) {
@@ -711,7 +726,7 @@ async function markRead(rows,control,origin) {
     await request('mark',{rows:rows.map(({id,at})=>({id,at}))})
     await fetchBoard()
   } catch(error) {
-    message('已读状态保存失败 · '+error.message,origin)
+    message(t('已读状态保存失败 · ')+error.message,origin)
   } finally {
     if (control) control.disabled = false
   }

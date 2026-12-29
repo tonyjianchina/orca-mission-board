@@ -23,8 +23,8 @@ export function installationKey(root, directory = plugins) {
   return null
 }
 
-export const pluginKey = import.meta.url.startsWith('file:')
-  ? installationKey(dirname(dirname(fileURLToPath(import.meta.url)))) : null
+const root = import.meta.url.startsWith('file:') ? dirname(dirname(fileURLToPath(import.meta.url))) : null
+export const pluginKey = root ? installationKey(root) : null
 
 const run = promisify(execFile)
 
@@ -48,50 +48,52 @@ export async function findPython(probe = probePython, path = process.env.PATH ||
   return null
 }
 
-export async function restoreRail() {
-  // New point releases must pass the isolated loader and rail checks first.
-  if (!pluginKey) {
-    return {active:false,notice:'当前运行目录未识别为正式看板，已保留左下角入口'}
+async function runRail(mode,expected) {
+  if (!pluginKey || installationKey(root)!==pluginKey) throw Error('inactive')
+  const python = await findPython(async file=>{
+    // Apple's developer tools shim may prompt for an install on a clean Mac.
+    if (file==='/usr/bin/python3') await run('/usr/bin/xcode-select',['-p'])
+    await probePython(file)
+  },'')
+  if (!python) throw Error('unavailable')
+  const args = ['-IB',join(root,'rail/restore.py'),mode]
+  if (expected) args.push('--expected',expected)
+  const {stdout} = await run(python,args,{timeout:24000,maxBuffer:16384,
+    env:{HOME:homedir(),PATH:'/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin'}})
+  return JSON.parse(stdout)
+}
+
+// Only the panel can request a change. A confirmation applies to the exact
+// resource seen on this Mac, never to a future Orca build.
+export function railController(execute=runRail) {
+  let current = {active:false}
+  let busy = false
+  function describe(info,changed=false) {
+    return {active:info.state==='present',version:info.version,hash:info.hash,changed}
   }
-  const script = fileURLToPath(new URL('./restore.py',import.meta.url))
-  const python = await findPython()
-  if (!python) {
-    const notice = '看板活动栏未启用，已保留左下角入口 · 找不到可用的 Python 3.9 或更高版本'
-    console.warn(notice)
-    return {active:false,notice}
+  const ready = execute('audit').then(info=>{ current = describe(info) }).catch(()=>{})
+  return {
+    async status() { await ready; return current },
+    async change(input) {
+      await ready
+      if (busy || !current.hash || input?.confirm!==true || input.hash!==current.hash ||
+          input.action!==(current.active?'revert':'enable')) throw Error('活动栏状态已变化，请刷新')
+      busy = true
+      try {
+        current = describe(await execute(input.action,current.hash),true)
+        return current
+      } catch {
+        try { current = describe(await execute('audit')) } catch { current = {active:false} }
+        throw Error('无法更改活动栏，请继续从状态栏打开看板')
+      } finally { busy = false }
+    }
   }
-  return new Promise(resolve=>{
-    execFile(python,['-IB',script,'startup'],
-      {timeout:30000,maxBuffer:16384}, (error,out)=>{
-        let result
-        try { result = JSON.parse(out) } catch { /* interrupted or missing runtime */ }
-        if (!error && ['present','installed'].includes(result?.state)) {
-          console.info('看板活动栏',JSON.stringify(result))
-          resolve({active:true,installed:result.state==='installed',notice:''})
-        } else if (!error && result?.state==='disabled') {
-          resolve({active:false,notice:''})
-        } else {
-          const reason = result?.state==='review-required'
-            ? '此版本需先通过隔离加载验证'
-            : result?.reason || error?.code || '检查失败'
-          const notice = '看板活动栏未启用，已保留左下角入口 · '+reason
-          console.warn(notice)
-          resolve({active:false,notice})
-        }
-      })
-  })
 }
 
 export function railStatus(status,rail) {
   if (rail.active) {
     // A window already showing the button hides this item via entry.js.
-    if (rail.installed) status.text += ' · ⌘R 显示左侧入口'
     status.tooltip = status.tooltip.replace('打开跨主机任务看板 · ','打开跨主机任务看板 · 活动栏 · ').slice(0,256)
-  } else if (rail.notice) {
-    status.text += ' · 活动栏异常'
-    status.tooltip = (rail.notice+' · '+status.tooltip).slice(0,256)
-    status.icon = 'warning'
-    status.tone = 'warning'
   }
   return status
 }

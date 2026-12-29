@@ -51,6 +51,29 @@ class RailTest(unittest.TestCase):
     def apply(self,mode='install',hook=None):
         return patch.restore(self.app,self.backups,mode,hook)
 
+    def test_panel_consent(self):
+        def run(mode,expected=None):
+            return patch.panel_action(mode,expected,self.app,self.backups)
+        info = run('audit')
+        self.assertEqual(info['state'],'available')
+        for stale in (None,'0'*64):
+            with self.assertRaises(patch.Incompatible):
+                run('enable',stale)
+        self.assertEqual(self.target.read_bytes(),self.original)
+        self.assertFalse(self.backups.exists())
+        active = run('enable',info['hash'])
+        self.assertEqual(active['state'],'present')
+        self.assertEqual(self.target.read_bytes(),self.patched)
+        self.assertEqual(next(self.backups.rglob(self.target.name)).read_bytes(),self.original)
+        with self.assertRaises(patch.Incompatible):
+            run('revert',info['hash'])
+        self.assertEqual(run('revert',active['hash']),info)
+        self.assertEqual(self.target.read_bytes(),self.original)
+        self.assertEqual(run('audit'),info)
+        self.version_fixture('1.4.999')
+        with self.assertRaises(patch.Incompatible):
+            run('enable',info['hash'])
+
     def test_startup_without_homebrew(self):
         # Simulate the Air's /usr/local/bin/node even when the test host has
         # only Homebrew. Run the real Node probe, syntax check and fixture swap.
@@ -343,8 +366,11 @@ class RailTest(unittest.TestCase):
         legacy.touch()
         self.assertEqual(self.apply('startup')['state'],'disabled')
         (self.backups/'enabled-v2').touch()
-        variants = (patch.BADGE_RAIL_324,patch.BADGE_GROUPED_324) if self.version=='1.4.324' else (
-            patch.AIR_TRIAL,patch.PRO_GROUPED)
+        variants = {
+            '1.4.323':(patch.AIR_TRIAL,patch.PRO_GROUPED),
+            '1.4.324':(patch.BADGE_RAIL_324,patch.BADGE_GROUPED_324),
+            '1.4.326':(patch.RAIL_326,patch.GROUPED_326),
+        }[self.version]
         for variant,flag in zip(variants,(b'!0',b'!1')):
             value=b'preferProjectGrouping:'+flag
             self.target.write_bytes(self.original.replace(b'preferProjectGrouping:!1',value)

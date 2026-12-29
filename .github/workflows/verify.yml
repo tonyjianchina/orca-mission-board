@@ -1,0 +1,31 @@
+name: Verify and package Mission Board
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: plugin
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.14.0
+      - name: Install test tools outside the plugin
+        run: |
+          cp plugin/native/package*.json .
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run tests and package tracked files
+        working-directory: plugin
+        run: |
+          node --test
+          version="v$(node -p 'require("./orca-plugin.json").version')"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "$version"; fi
+          git archive --format=zip --prefix="mission-board-$version/" -o "../mission-board-$version.zip" HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mission-board
+          path: mission-board-*.zip
+          if-no-files-found: error

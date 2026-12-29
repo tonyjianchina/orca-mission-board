@@ -1,3 +1,4 @@
+import {t} from './locale.js'
 import {el} from './dom.js'
 
 // Keep the original text around links, including punctuation in Chinese prose.
@@ -50,9 +51,9 @@ export function handleLinks(drawer,api,report) {
     try {
       const result = api.shell ? await api.shell.openExternal(href) :
         await api.host.call('shell.openExternal',{url:href})
-      if (result.reason==='consent-unavailable') report('请在 Orca 窗口中确认打开链接')
+      if (result.reason==='consent-unavailable') report(t('请在 Orca 窗口中确认打开链接'))
     } catch {
-      report('无法打开链接，可复制链接地址')
+      report(t('无法打开链接，可复制链接地址'))
     }
   }
   drawer.addEventListener('click',open,true)

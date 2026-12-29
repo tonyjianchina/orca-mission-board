@@ -1,3 +1,4 @@
+import {t} from './locale.js'
 import {el} from './dom.js'
 import {renderMarkdown} from './markdown.js'
 
@@ -51,7 +52,7 @@ export function linkTaskFiles(node,files,open) {
     const link = el('button','task-file',file)
     link.type = 'button'
     link.setAttribute('role','link')
-    link.title = '在原工作区打开 '+file
+    link.title = t('在原工作区打开 ')+file
     link.onclick = event=>{
       if (event.isTrusted) open(file,link)
     }

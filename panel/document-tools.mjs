@@ -1,3 +1,4 @@
+import {t} from './locale.js'
 export async function copy(text) {
   try {
     await navigator.clipboard.writeText(text)
@@ -30,7 +31,7 @@ export const diagramViewer = {
     if (diagram.localName!=='svg') return
     const modal = document.createElement('dialog')
     modal.className = 'diagram-viewer chat-document'
-    modal.setAttribute('aria-label','图表预览')
+    modal.setAttribute('aria-label',t('图表预览'))
     const bar = document.createElement('div')
     const viewport = document.createElement('div')
     viewport.className = 'diagram-scroll'
@@ -54,10 +55,10 @@ export const diagramViewer = {
       bar.append(b)
       return b
     }
-    button('缩小','−',()=>changeZoom(zoom/1.25))
-    const reset = button('适应宽度','100%',()=>changeZoom(1))
-    button('放大','＋',()=>changeZoom(zoom*1.25))
-    button('关闭图表','×',()=>modal.close()).autofocus = true
+    button(t('缩小'),'−',()=>changeZoom(zoom/1.25))
+    const reset = button(t('适应宽度'),'100%',()=>changeZoom(1))
+    button(t('放大'),'＋',()=>changeZoom(zoom*1.25))
+    button(t('关闭图表'),'×',()=>modal.close()).autofocus = true
     modal.append(bar,viewport)
     modal.onkeydown = e=>e.stopPropagation()
     modal.onclose = ()=>modal.remove()

@@ -100,7 +100,14 @@
       </div>
     </aside>
   </div>
+  <div class="bar" id="railOffer" hidden>
+    <span role="status" id="railNote"></span>
+    <button id="railConfirm" class="primary" aria-describedby="railNote"></button>
+    <button id="railClose" aria-label="关闭提示">×</button>
+  </div>
   <footer>
+    <button id="railToggle" hidden aria-controls="railOffer">左侧入口</button>
+    <span role="status" id="railResult" hidden></span>
     <button id="quiet" hidden></button>
     <span id="keys"><kbd>⌘ K</kbd> 查找分组　<kbd>[</kbd><kbd>]</kbd> <span id="stepLabel">切换主机</span></span>
     <time id="updated"></time>

@@ -1,3 +1,4 @@
+import {t} from './locale.js'
 import {$,active,button,el} from './dom.js'
 import {lanes,searchDirectory} from './filter.js'
 
@@ -14,14 +15,14 @@ function icon(name) {
 function badges(node,counts) {
   if (counts.unread) {
     const dot = el('i','unread-dot')
-    dot.title = counts.unread+' 个未读结果'
+    dot.title = counts.unread+t(' 个未读结果')
     dot.setAttribute('aria-label',dot.title)
     node.append(dot)
   }
   for (const lane of ['needs','running']) {
     if (!counts[lane]) continue
     const badge = el('span','badge '+lane,counts[lane])
-    badge.title = lanes[lane]+' '+counts[lane]+' 项'
+    badge.title = lanes[lane]+' '+counts[lane]+t(' 项')
     badge.setAttribute('aria-label',badge.title)
     node.append(badge)
   }
@@ -53,7 +54,7 @@ export function navigation({changeScope,showGroups}) {
 
   function renderHosts() {
     const focused = document.activeElement.dataset.host
-    options = [{id:'all',name:'全部主机'},...scope.hosts]
+    options = [{id:'all',name:t('全部主机')},...scope.hosts]
     $('machine').replaceChildren(...options.map(h=>new Option(h.name,h.id,false,state.host===h.id)))
     const tabs = $('hosts')
     tabs.replaceChildren(...options.map(host=>{
@@ -75,7 +76,7 @@ export function navigation({changeScope,showGroups}) {
   function updateFoldAction() {
     const action = $('foldAll')
     action.hidden = !directory.querySelector('.parent')
-    action.textContent = directory.querySelector('.parent[aria-expanded=true]') ? '全部收起' : '全部展开'
+    action.textContent = directory.querySelector('.parent[aria-expanded=true]') ? t('全部收起') : t('全部展开')
   }
 
   // Mutate just the branch. Folding never resets a task, a draft or the board scroll.
@@ -96,7 +97,7 @@ export function navigation({changeScope,showGroups}) {
     entry.title = [owner.hostName,owner.type,owner.name].join(' · ')
     if (quietOnly(owner)) {
       entry.classList.add('idle')
-      entry.title += ' · 静默工作区'
+      entry.title += t(' · 静默工作区')
     }
     entry.setAttribute('aria-label',entry.title)
     entry.append(icon(owner.source),el('span','label',owner.name))
@@ -113,7 +114,7 @@ export function navigation({changeScope,showGroups}) {
     toggle.setAttribute('aria-controls',list.id)
     toggle.setAttribute('aria-expanded',String(!list.hidden))
     toggle.classList.toggle('has-selection',owners.some(owner=>owner.id===state.owner))
-    toggle.append(el('i','chev'),'静默项目',el('small','',owners.length))
+    toggle.append(el('i','chev'),t('静默项目'),el('small','',owners.length))
     list.append(...owners.map(ownerNode))
     children.append(toggle,list)
   }
@@ -150,15 +151,15 @@ export function navigation({changeScope,showGroups}) {
       else children.append(ownerNode(owner))
     }
     if (idle.length) quietProjects(branch,idle,children)
-    if (!branch.children.length) children.append(el('span','no-match','暂无 Bot 或项目'))
+    if (!branch.children.length) children.append(el('span','no-match',t('暂无 Bot 或项目')))
     section.append(parent,children)
     return section
   }
 
   function updatePlaceholder() {
     if (!state) return
-    const full = state.host==='all' ? '查找主机、Bot 或项目' : '查找 Bot 或项目'
-    search.placeholder = search.clientWidth < 180 ? '查找分组' : full
+    const full = state.host==='all' ? t('查找主机、Bot 或项目') : t('查找 Bot 或项目')
+    search.placeholder = search.clientWidth < 180 ? t('查找分组') : full
   }
   new ResizeObserver(updatePlaceholder).observe(search)
 
@@ -176,7 +177,7 @@ export function navigation({changeScope,showGroups}) {
     const focused = document.activeElement
     const key = directory.contains(focused) && (focused.dataset.owner || focused.dataset.key)
     directory.replaceChildren(...branches.map(branchNode))
-    if (!branches.length) directory.append(el('div','no-match','没有匹配的分组'))
+    if (!branches.length) directory.append(el('div','no-match',t('没有匹配的分组')))
     if (key) {
       const old = [...directory.querySelectorAll('button')].find(b=>b.dataset.owner===key ||
         (b.dataset.key===key && b.className===focused.className))
@@ -222,13 +223,13 @@ export function navigation({changeScope,showGroups}) {
     const owner = scope.owners.get(state.owner)
     $('source').hidden = !!owner
     $('focus').hidden = !owner
-    $('stepLabel').textContent = owner ? '切换分组' : '切换主机'
+    $('stepLabel').textContent = owner ? t('切换分组') : t('切换主机')
     $('reveal').replaceChildren()
     if (owner) {
-      const prefix = owner.host==='local' ? '本机' : owner.hostName
+      const prefix = owner.host==='local' ? t('本机') : owner.hostName
       const label = state.host==='all' ? prefix+' / '+owner.name : owner.name
       $('reveal').append(icon(owner.source),el('span','label',label))
-      $('reveal').title = '定位到 '+[owner.hostName,owner.type,owner.name].join(' · ')
+      $('reveal').title = t('定位到 ')+[owner.hostName,owner.type,owner.name].join(' · ')
     }
     renderHosts()
     renderTree()

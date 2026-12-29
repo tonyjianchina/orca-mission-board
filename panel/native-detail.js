@@ -1,3 +1,4 @@
+import {t} from './locale.js'
 // The full local package replaces this entry. GitHub installs only receive
 // rendered markup and scoped styles from the worker, never executable code.
 import {renderMarkdown} from './markdown.js'
@@ -21,7 +22,7 @@ async function loadStyles() {
     if (!css?.loading) break
     await new Promise(resolve=>setTimeout(resolve,1000))
   }
-  throw Error('原生组件不可用')
+  throw Error(t('原生组件不可用'))
 }
 
 export function nativeFragment(html) {
@@ -33,7 +34,7 @@ export function nativeFragment(html) {
     if (!webAddress(a.getAttribute('href') || '')) a.removeAttribute('href')
     a.removeAttribute('xlink:href')
   }
-  if (!content.querySelector('.native-chat-markdown')) throw Error('原生正文不可用')
+  if (!content.querySelector('.native-chat-markdown')) throw Error(t('原生正文不可用'))
   return content
 }
 
@@ -73,7 +74,7 @@ async function interact(event) {
     if (button.disabled) return
     button.disabled = true
     const icon = [...button.childNodes]
-    button.textContent = await copy(pre.textContent.replace(/\n$/,'')) ? '已复制' : '请手动复制'
+    button.textContent = await copy(pre.textContent.replace(/\n$/,'')) ? t('已复制') : t('请手动复制')
     setTimeout(()=>{
       button.replaceChildren(...icon)
       button.disabled = false
@@ -81,7 +82,7 @@ async function interact(event) {
   } else if (button.hasAttribute('aria-pressed')) {
     const wrap = pre.classList.toggle('whitespace-pre-wrap')
     button.setAttribute('aria-pressed',String(wrap))
-    button.title = wrap ? '取消自动换行' : '自动换行'
+    button.title = wrap ? t('取消自动换行') : t('自动换行')
     button.setAttribute('aria-label',button.title)
   }
 }
@@ -95,7 +96,7 @@ export function renderDocument(node,text,onError,decorate) {
     if (disposed) return
     const html = await request(text)
     if (disposed) return
-    if (typeof html!=='string') throw Error('原生正文不可用')
+    if (typeof html!=='string') throw Error(t('原生正文不可用'))
     node.replaceChildren(nativeFragment(html))
     node.classList.remove('markdown')
     decorate?.(node)

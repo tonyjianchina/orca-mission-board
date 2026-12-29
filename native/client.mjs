@@ -1,24 +1,24 @@
 import {fork} from 'node:child_process'
 import {constants,existsSync} from 'node:fs'
 import {access} from 'node:fs/promises'
-import {delimiter,isAbsolute,join} from 'node:path'
+import {delimiter,join} from 'node:path'
 
 async function start() {
-  const paths = new Set(['/usr/local/bin','/opt/homebrew/bin',...(process.env.PATH || '').split(delimiter)])
+  const paths = ['/usr/local/bin','/opt/homebrew/bin','/usr/bin','/bin']
   for (const dir of paths) {
-    if (!isAbsolute(dir)) continue
     const execPath = join(dir,'node')
     try { await access(execPath,constants.X_OK) } catch { continue }
     return fork(new URL('./service.mjs',import.meta.url),['--service'],{
       execPath,execArgv:[],stdio:['ignore','ignore','ignore','ipc'],
-      env:{HOME:process.env.HOME,PATH:[dir,...paths].filter(isAbsolute).join(delimiter)}
+      env:{HOME:process.env.HOME,PATH:paths.join(delimiter)}
     })
   }
   throw Error('Node.js 不可用')
 }
 
 export function markdownService() {
-  if (existsSync(new URL('./prebuilt',import.meta.url))) return null
+  if (existsSync(new URL('./prebuilt',import.meta.url)) ||
+      !existsSync('/Applications/Orca.app/Contents/Resources/app.asar.unpacked/out/renderer/assets/CommentMarkdown-DFiW04di.js')) return null
   const pending = new Map()
   let child,ready = false,sequence = 0
   function close(reason) {

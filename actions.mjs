@@ -106,13 +106,28 @@ export function pairedNavigation(orca) {
   return {open,pulse,result,connected:()=>lastPulse>0}
 }
 
+// Without the optional renderer bridge, open the Bot chat via Orca CLI
+// or the owning workspace. Never guess a tab from its title.
+export function standardTarget(dest) {
+  if (dest?.kind==='chat') return {...dest,id:undefined}
+  if (dest?.kind==='session' || dest?.kind==='remote') {
+    if (!dest.id) return null
+    return {kind:dest.id.startsWith('folder:')?'workspace':'worktree',id:dest.id}
+  }
+  return dest
+}
+
 export async function navigate(orca, task, child, run = cli, openPaired) {
   const dest = child == null ? task.jump : task.children?.[child]?.jump
   if (!dest) throw new Error('没有可用的跳转目标')
   if (dest.kind==='session' || (dest.kind==='chat' && dest.id)) return openPaired(task.host,dest)
-  if (task.host!=='local' && (['worktree','remote'].includes(dest.kind) ||
+  if (openPaired && task.host!=='local' && (['worktree','remote'].includes(dest.kind) ||
       (dest.kind==='workspace' && dest.id.startsWith('folder:')))) {
     return openPaired(task.host,dest)
+  }
+  if (dest.kind==='workspace' && task.host!=='local' && dest.id.startsWith('folder:')) {
+    await run(task.host,['worktree','activate','--worktree','id:'+dest.id])
+    return '已向配对主机请求打开工作区'
   }
   if (dest.kind === 'workspace') {
     const result = await orca.host.call('workspace.open',{workspaceId:dest.id})
@@ -134,7 +149,7 @@ export async function navigate(orca, task, child, run = cli, openPaired) {
   throw new Error('无法打开此目标')
 }
 
-function choiceLine(question,choice) {
+function choiceLine(question,choice,english) {
   const {index,picks} = choice || {}
   const decision = Number.isInteger(index) && question.choices[index]
   if (!decision?.question || !Array.isArray(picks) || !picks.length ||
@@ -143,7 +158,7 @@ function choiceLine(question,choice) {
     throw new Error('问题或选项已变化，请在原会话核对')
   }
   const labels = decision.replies.filter((_,i)=>picks.includes(i)).map(r=>r.label)
-  return {index,line:decision.question+' → '+labels.join('、')}
+  return {index,line:decision.question+' → '+labels.join(english?', ':'、')}
 }
 
 function answerFor(task,input) {
@@ -151,22 +166,24 @@ function answerFor(task,input) {
       input.version!==(task.version ?? null) || input.at!==task.at ||
       input.revision!==(task.question?.revision ?? null)) throw new Error('任务已变化，请重新打开详情')
   const q = task.question
-  const prefix = task.number ? '关于事项 #'+task.number : ''
+  const english = input.locale==='en-US'
+  const prefix = task.number ? (english?'Item #':'关于事项 #')+task.number : ''
+  const question = english ? ' (question '+q?.event+')' : '（问题 '+q?.event+'）'
   if (input.choice===undefined && input.answers===undefined) {
     const text = typeof input.text==='string' && input.text.trim()
     if (!text || text.length>2000 || text.startsWith('--')) throw new Error('请核对回复内容')
-    const target = q?.event && task.lane!=='done' ? prefix+'（问题 '+q.event+'）' : prefix
-    return {keys:['manual'],message:target ? target+'：'+text : text}
+    const target = q?.event && task.lane!=='done' ? prefix+question : prefix
+    return {keys:['manual'],message:target ? target+(english?': ':'：')+text : text}
   }
   const answers = input.answers===undefined ? [input.choice] : input.answers
   if (!q?.available || input.text!==undefined || (input.answers!==undefined && input.choice!==undefined) ||
       !Array.isArray(answers) || !answers.length || answers.length>q.choices.length) {
     throw new Error('问题或选项已变化，请在原会话核对')
   }
-  const lines = Array.from(answers,choice=>choiceLine(q,choice)).sort((a,b)=>a.index-b.index)
+  const lines = Array.from(answers,choice=>choiceLine(q,choice,english)).sort((a,b)=>a.index-b.index)
   const keys = lines.map(answer=>String(answer.index))
   if (new Set(keys).size!==keys.length) throw new Error('同一问题只能提交一次')
-  const message = prefix+'（问题 '+q.event+'）\n'+lines.map(answer=>answer.line).join('\n')
+  const message = prefix+question+'\n'+lines.map(answer=>answer.line).join('\n')
   return {keys,message}
 }
 

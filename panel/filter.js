@@ -1,8 +1,9 @@
-export const lanes = {unread:'未读',needs:'待我处理',running:'进行中',waiting:'等待/计划',done:'最近完成',quiet:'静默工作区'}
-export const short = {needs:'待我',running:'进行',waiting:'等待',done:'完成'}
+import {t,locale} from './locale.js'
+export const lanes = {unread:t('未读'),needs:t('待我处理'),running:t('进行中'),waiting:t('等待/计划'),done:t('最近完成'),quiet:t('静默工作区')}
+export const short = {needs:t('待我'),running:t('进行'),waiting:t('等待'),done:t('完成')}
 export const initial = {mode:'group',host:'all',owner:null,source:'all',lane:'',query:'',quiet:false,hideRead:false,row:false}
-const types = {bot:'Bot',project:'项目'}
-const order = new Intl.Collator('zh-CN',{numeric:true})
+const types = {bot:'Bot',project:t('项目')}
+const order = new Intl.Collator(locale,{numeric:true})
 
 export function fullyReplied(choices,receipts) {
   return receipts.manual==='accepted' ||
@@ -48,7 +49,7 @@ export function directoryFor(board,state) {
     const id = ownerKey(row)
     if (!owners.has(id)) {
       owners.set(id,{id,host:row.host,hostName:host.name,source:row.source,type:types[row.source],
-        name:row.owner || '未命名',needs:0,running:0,total:0,quiet:0})
+        name:row.owner || t('未命名'),needs:0,running:0,total:0,quiet:0})
     }
     const owner = owners.get(id)
     if (!visible) continue
@@ -103,7 +104,7 @@ export function select(board,state,reading=[]) {
   done.sort((a,b)=>position(a)-position(b) || b.at-a.at)
   const groups = columns.filter(column=>!state.lane || state.lane===column.lane)
   if (state.lane==='unread') {
-    groups.push({lane:'done',title:'未读',rows:done.filter(row=>position(row)!==Infinity)})
+    groups.push({lane:'done',title:t('未读'),rows:done.filter(row=>position(row)!==Infinity)})
   }
   return {counts,quiet,groups,unread}
 }

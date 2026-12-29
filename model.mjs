@@ -323,13 +323,15 @@ export function summary(board, read) {
   }))}
 }
 
-export function badge({counts,problems,at}) {
+export function badge({counts,problems,at},english=false) {
   const warning = problems.length > 0
-  const numbers = counts.needs + ' 待我 · ' + counts.running + ' 进行中' +
+  const numbers = english
+    ? counts.needs+' to review · '+counts.running+' running'+(counts.unread==null?'':' · '+counts.unread+' unread')
+    : counts.needs + ' 待我 · ' + counts.running + ' 进行中' +
     (counts.unread==null ? '' : ' · '+counts.unread+' 未读')
   return {id:'counts',visible:true,icon:warning?'warning':'layers',
-    text:numbers + (warning?' · 缺数':''),
+    text:numbers + (warning?(english?' · Incomplete':' · 缺数'):''),
     tone:warning ? 'warning' : counts.needs ? 'danger' : 'neutral',
-    tooltip:['打开跨主机任务看板',numbers,new Date(at).toLocaleTimeString('zh-CN'),
-      ...problems.map(p=>p.label + (p.at?' 已过期':' 缺失'))].join(' · ').slice(0,256)}
+    tooltip:[english?'Open Mission Board':'打开跨主机任务看板',numbers,new Date(at).toLocaleTimeString(english?'en-US':'zh-CN'),
+      ...problems.map(p=>p.label + (english ? (p.at?' stale':' missing') : (p.at?' 已过期':' 缺失')))].join(' · ').slice(0,256)}
 }

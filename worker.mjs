@@ -2,19 +2,26 @@ import {readBridge,completionState} from './read-state.mjs'
 import {collector} from './sources.mjs'
 import {openTaskFile,taskDescription} from './task-files.mjs'
 import {build,summary,badge,syncReplies} from './model.mjs'
-import {navigate,pairedNavigation,replyHandler,showBoard} from './actions.mjs'
+import {standardTarget,navigate,pairedNavigation,replyHandler,showBoard} from './actions.mjs'
 import {markdownService} from './native/client.mjs'
-import {pluginKey,restoreRail,railStatus,botBadgeStatus} from './rail/lifecycle.mjs'
+import {pluginKey,railController,railStatus,botBadgeStatus} from './rail/lifecycle.mjs'
 import {illustrationFor,imageChunk,imageInfo} from './attachments.mjs'
 
 export default function activate(orca) {
   const collect = collector(orca)
   const reply = replyHandler(undefined,orca.storage)
-  const startup = restoreRail()
+  const rail = railController()
+  orca.panels.handle('dismissRail',()=>orca.storage.set('railDismissed',true))
+  orca.panels.handle('railChange',async input=>{
+    const status = await rail.change(input)
+    void refresh()
+    return status
+  })
   const markdown = pluginKey ? markdownService() : null
   orca.panels.handle('markdown',input=>markdown?.request(input) ?? null)
   let board
   let refreshing
+  let english = false
   const native = readBridge()
   let state
   let writes = Promise.resolve()
@@ -30,6 +37,12 @@ export default function activate(orca) {
     return write
   }
 
+  async function countsFor(next) {
+    const status = await rail.status()
+    // Existing rail adapters recognize the original count and tooltip format.
+    return railStatus(badge(next,english && !status.active),status)
+  }
+
   async function publish(next, changes=[], local=false) {
     const updated = completionState(next,state,changes)
     if (JSON.stringify(updated)!==JSON.stringify(state)) {
@@ -38,7 +51,7 @@ export default function activate(orca) {
     state = updated
     if (local) native.request(changes.map(c=>c.row))
     next.counts.unread = next.rows.filter(r=>r.lane==='done' && state.seen[r.id]!==r.at).length
-    const status = railStatus(badge(next),await startup)
+    const status = await countsFor(next)
     try { await orca.host.call('statusBar.update',status) }
     catch {
       if (!next.problems.some(p=>p.label==='状态栏')) next.problems.push({label:'状态栏',code:'update_failed'})
@@ -54,11 +67,10 @@ export default function activate(orca) {
   }
 
   async function update() {
-    const [feed,rail] = await Promise.all([collect(),startup,loadState()])
+    const [feed] = await Promise.all([collect(),loadState()])
     await serialize(async ()=>{
       const next = build(feed,Date.now(),state.inbox)
       await syncReplies(next,reply.receipts)
-      next.railNotice = rail.notice
       const previousLog = board?.log
       const status = await publish(next)
       await syncBotBadges(feed.data,next)
@@ -74,7 +86,7 @@ export default function activate(orca) {
       if (!board) board = build({data:[],problems:[]})
       board.problems = [{label:'看板同步',code:'sync_failed',at:board.rows.length ? board.at : null}]
       await syncBotBadges([],board)
-      await orca.host.call('statusBar.update',railStatus(badge(board),await startup)).catch(()=>{})
+      await orca.host.call('statusBar.update',await countsFor(board)).catch(()=>{})
       orca.panels.post('updated',{at:board.at})
     }).finally(()=>{refreshing = null})
     return refreshing
@@ -101,6 +113,7 @@ export default function activate(orca) {
   }
 
   const navigation = pairedNavigation(orca)
+  const bridgeReady = status=>status.active && navigation.connected()
   orca.commands.register('syncRead',input=>{
     if (!input?.turns) return refresh().then(()=>'已刷新任务看板')
     return serialize(async ()=>{
@@ -123,10 +136,21 @@ export default function activate(orca) {
   orca.panels.handle('wide',open)
   registerPanelWidths(orca,serialize)
   orca.panels.handle('snapshot',async (input,ctx)=>{
+    if (input?.locale && english!==(input.locale==='en-US')) {
+      english = input.locale==='en-US'
+      if (board) await orca.host.call('statusBar.update',await countsFor(board)).catch(()=>{})
+    }
     if (!board || (input?.refresh && Date.now()-board.at > 2000)) await refresh()
+    const [status,dismissed] = await Promise.all([rail.status(),orca.storage.get('railDismissed')])
+    // Keep the summary and its navigation targets on the same refresh.
     const {log,...snapshot} = summary(board,state?.seen || {})
-    if ((await startup).installed && !navigation.connected()) {
-      snapshot.railNotice = '跳转接口已更新，请按 ⌘R 重新加载 Orca 窗口，启用原会话跳转。'
+    snapshot.rail = status
+    snapshot.railDismissed = !!dismissed
+    if (!bridgeReady(snapshot.rail)) {
+      snapshot.rows = snapshot.rows.map((row,i)=>{
+        const target = standardTarget(board.rows[i].jump)
+        return {...row,jump:!!target,target:target?.kind || null}
+      })
     }
     const view = ['group','status'].includes(input?.mode) ? input.mode : ''
     console.info('看板读取',ctx.panel.surface,snapshot.at,snapshot.counts.needs,snapshot.counts.running,view)
@@ -135,6 +159,8 @@ export default function activate(orca) {
   orca.panels.handle('detail',async input=>{
     const row = find(input)
     const description = await taskDescription(row)
+    const status = await rail.status()
+    const target = jump=>bridgeReady(status) ? jump : standardTarget(jump)
     return {lane:row.lane,...description,criteria:row.criteria || '',
       urls:row.urls || [],images:imageInfo(row.question),askedAt:row.question?.askedAt || null,
       event:row.question?.event || null,actor:row.question?.actor?.kind || null,
@@ -142,7 +168,7 @@ export default function activate(orca) {
       context:row.question?.context || '',available:!!row.question?.available,
       revision:row.question?.revision || null,receipts:row.canReply ? await reply.receipts(row) : {},
       choices:row.choices || [],version:row.version ?? null,at:row.at ?? null,
-      target:row.jump?.kind || null,children:(row.children || []).map(c=>({title:c.title,lane:c.lane,workspace:c.workspace || '',jump:!!c.jump}))}
+      target:target(row.jump)?.kind || null,children:(row.children || []).map(c=>({title:c.title,lane:c.lane,workspace:c.workspace || '',jump:!!target(c.jump)}))}
   })
   orca.panels.handle('openTaskFile',input=>openTaskFile(find(input),input))
   orca.panels.handle('illustration',async input=>{
@@ -151,11 +177,14 @@ export default function activate(orca) {
     return imageInfo(await illustrationFor(row))
   })
   orca.panels.handle('image',input=>imageChunk(find(input),input))
-  orca.panels.handle('jump',(input,ctx)=>{
+  orca.panels.handle('jump',async (input,ctx)=>{
     const task = find(input)
     const dest = input.child == null ? task.jump : task.children?.[input.child]?.jump
     if (!input.tickets && (['session','chat'].includes(dest?.kind) || task.host!=='local')) {
       throw new Error('看板已更新，请按 ⌘R 重新加载 Orca 窗口')
+    }
+    if (!bridgeReady(await rail.status())) {
+      return navigate(orca,{...task,jump:standardTarget(dest)},null)
     }
     return navigate(orca,task,input.child,undefined,(host,target)=>navigation.open(host,target,ctx.panel))
   })

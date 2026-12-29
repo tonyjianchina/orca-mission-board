@@ -1,3 +1,4 @@
+import {t} from './locale.js'
 import {$,button,el} from './dom.js'
 import {linkedText} from './rich-text.js'
 
@@ -11,7 +12,7 @@ let controller
 
 function zoom(original) {
   stage.classList.toggle('original',original)
-  $('imageZoom').textContent = original ? '适应窗口' : '原图'
+  $('imageZoom').textContent = original ? t('适应窗口') : t('原图')
   stage.scrollTo(0,0)
 }
 
@@ -115,7 +116,7 @@ async function fillTile(tile,src) {
 export async function displayImages(row,detail,api,render) {
   if (!detail.images && !detail.hasHistory) return
   if (row.host!=='local') {
-    media.append(el('p','guide','配对主机上的图片请在原会话查看'))
+    media.append(el('p','guide',t('配对主机上的图片请在原会话查看')))
     return
   }
   controller = new AbortController()
@@ -128,7 +129,7 @@ export async function displayImages(row,detail,api,render) {
     const card = render?.(source)
     if (!card && detail.hasHistory) {
       const time = new Date(source.at).toLocaleString('zh-CN',{dateStyle:'short',timeStyle:'short'})
-      media.append(el('h3','guide','最近图文 · '+time))
+      media.append(el('h3','guide',t('最近图文 · ')+time))
       if (source.caption) media.append(linkedText(el('div','caption'),source.caption))
     }
     const grid = el('div','gallery')
@@ -137,7 +138,7 @@ export async function displayImages(row,detail,api,render) {
       const image = el('img','')
       image.alt = name
       const tile = button('thumbnail','',()=>show(image))
-      tile.setAttribute('aria-label','放大图片 '+(index+1)+' · '+name)
+      tile.setAttribute('aria-label',t('放大图片 ')+(index+1)+' · '+name)
       tile.disabled = true
       tile.append(image)
       grid.append(tile)
@@ -157,12 +158,12 @@ export async function displayImages(row,detail,api,render) {
         } catch {
           if (signal.aborted) return
           if (card) card.image(index,null)
-          else tile.replaceWith(el('span','missing','图片不可用'))
+          else tile.replaceWith(el('span','missing',t('图片不可用')))
         }
       }
     }
     await Promise.all([loadNext(),loadNext(),loadNext()])
   } catch {
-    if (!signal.aborted) media.append(el('p','guide','图片读取失败，请在原会话查看'))
+    if (!signal.aborted) media.append(el('p','guide',t('图片读取失败，请在原会话查看')))
   }
 }
