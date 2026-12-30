@@ -1,13 +1,11 @@
 import {t,english,locale,translateShell} from './locale.js'
-import {railControls} from './rail.js'
-import {modelSwitcher} from './model-switcher.js'
 import {initial,select,short,lanes,fullyReplied,unansweredChoices,directoryFor} from './filter.js'
 import {$,active,button,el} from './dom.js'
 import {navigation} from './navigation.js'
 import {observeVisibility} from './visibility.js'
 import {setupSidebars} from './sidebar.js'
 import {handleLinks,linkedText,webAddress} from './rich-text.js'
-import {clearImages,displayImages,previewImages} from './images.js'
+import {clearImages,displayImages} from './images.js'
 import {copy} from './document-tools.mjs'
 import {detailDocuments,linkTaskFiles} from './documents.js'
 
@@ -17,21 +15,15 @@ let state = views.group
 const api = window.orca
 async function request(name,input=null) {
   try {
-    const timeoutMs=name==='switchModel'?90000:name==='pickModel'?120000:30000
-    const value = await api.plugin.request(name,input,{timeoutMs})
-    return ['reply','jump','jumpResult','wide','openTaskFile'].includes(name) && typeof value==='string' ? t(value) : value
+    const value = await api.plugin.request(name,input,{timeoutMs:30000})
+    return ['reply','jump','wide','openTaskFile'].includes(name) && typeof value==='string' ? t(value) : value
   } catch (error) {
     throw new Error(t(String(error.message || error).replace(/^.*? with action_failed: /,'')))
   }
 }
-const modelControls = modelSwitcher(request,syncDetail)
-const displayRail = railControls(request)
 const editor = !!api.document
 let board, selected, detail, hosts, toastTimer, loading, pendingLoad
-// The native bundle is built from the installed Orca release on this machine.
-const renderer = import('./native-detail.js').catch(()=>null)
 let documents
-let nativeCard
 const drafts = new Map()
 let triggerClass
 let reading = []
@@ -54,25 +46,14 @@ function message(text,origin) {
 async function action(name,input,control) {
   const origin = $('drawer').contains(control) ? selected : null
   const selection = selected
-  function report(text,error=false) {
-    if (name!=='jump' || !origin) return message(text,origin)
-    if (origin!==selected) return
-    $('jumpFeedback').classList.toggle('error',error)
-    $('jumpFeedback').textContent=text
-  }
   control.disabled = true
   try {
-    if (name!=='jump') return message(await request(name,input),origin)
-    report(t('正在定位…'))
-    let result = await request(name,{...input,tickets:true})
-    while (result?.ticket) {
-      await new Promise(resolve=>setTimeout(resolve,250))
-      result = await request('jumpResult',{ticket:result.ticket})
-    }
-    if (selection!==selected) return
-    report(result)
+    if (name==='jump') message(t('正在定位…'),origin)
+    const result = await request(name,input)
+    if (name==='jump' && selection!==selected) return
+    message(result,origin)
   }
-  catch(error) { report(error.message,true) }
+  catch(error) { message(error.message,origin) }
   finally { control.disabled = false }
 }
 function relative(at) {
@@ -271,7 +252,6 @@ function group({lane,title,rows},unread=[]) {
 function health() {
   const errors = board?.problems.map(p=>p.label+' · '+(p.at?t('数据过期 ')+time(p.at):t('数据缺失'))+' ('+p.code+')') || []
   if (lastError) errors.unshift(lastError)
-  if (board?.railNotice) errors.unshift(board.railNotice)
   if (board && Date.now()-board.at>90000) errors.unshift(t('数据已过期，请刷新'))
   $('issues').textContent = errors.join('\n')
   $('issues').hidden = !errors.length
@@ -328,8 +308,6 @@ async function fetchBoard(refresh=false) {
     if (english) for (const host of board.hosts) {
       if (host.id==='local') host.name = host.name.replace(/^本机(?= |$)/,'Local')
     }
-    if(board.rail?.firstLaunchConfirmed) $('railResult').hidden=true
-    displayRail(board.rail)
     lastError = ''
     render()
   } catch(error) {
@@ -429,8 +407,7 @@ function syncDetail() {
   const readOnly = blocked || sending || !!detail.receipts.manual
   for (const b of $('children').querySelectorAll('button')) b.disabled = stale
   $('compose').hidden = !selected.canReply || ((accepted || waiting) && !$('reply').value)
-  modelControls.update(selected,detail,readOnly,board.modelBridge && !$('compose').hidden,board.at)
-  const locked = readOnly || modelControls.busy()
+  const locked = readOnly
   $('send').disabled = locked || !$('reply').value.trim()
   $('reply').readOnly = readOnly
   syncCombined(locked,stale || answered || !!detail.receipts.manual)
@@ -449,8 +426,7 @@ function syncDetail() {
     return {...decision,guide,disabled,hidden:replied || stale,picks:detail.picks[index],
       submit:decision.multi && available && !detail.grouped}
   })
-  if (nativeCard) nativeCard.update({decisions,onPick:pick,onSubmit:submitPicks})
-  else for (const [index,section] of [...$('choices').children].entries()) {
+  for (const [index,section] of [...$('choices').children].entries()) {
     const {guide,disabled,hidden,picks} = decisions[index]
     section.querySelector('.guide').textContent = guide
     for (const b of section.querySelectorAll('button')) {
@@ -468,9 +444,9 @@ function syncDetail() {
     if (!row) return feedback(t('当前列表中已找不到此任务'),false,true)
     // Do not silently carry an old answer over to another chat or question.
     const draft=$('reply').value
-    const canKeepDraft=sameRound && board.modelBridge && row.canReply && row.sessionLink &&
+    const canKeepDraft=sameRound && row.canReply && row.sessionLink &&
       row.sessionLink===selected.sessionLink && row.revision===detail.revision && !drafts.has(draftKey(row))
-    if (modelControls.busy() || (draft && !canKeepDraft)) return feedback(t('任务已更新，请重新打开详情'),true,true)
+    if (draft && !canKeepDraft) return feedback(t('任务已更新，请重新打开详情'),true,true)
     const moved = row.lane!==selected.lane
     const notice = moved ? t('任务已转为')+lanes[row.lane] :
       !sameRound && row.lane==='done' ? t('有新的完成结果') : t('任务已更新')
@@ -495,7 +471,7 @@ function submitPicks(index) {
 }
 
 function pick(index,i) {
-  if (sending || modelControls.busy()) return
+  if (sending) return
   const d = detail.choices[index]
   const picks = detail.picks[index]
   if (!d.multi && !detail.grouped) return submit({choice:{index,picks:[i]}})
@@ -554,21 +530,16 @@ function clearCard() {
   documents?.clear()
   documents = null
   clearImages()
-  nativeCard?.destroy()
-  nativeCard = null
 }
 
-function displayDetail(r,data,native) {
-  documents = detailDocuments(native?.renderDocument)
-  const mountCard = native?.mount
+function displayDetail(r,data) {
+  documents = detailDocuments()
   detail = data
   data.grouped = r.canReply && data.available && unansweredChoices(data.choices,data.receipts).length>1
   data.picks ??= data.choices.map(()=>new Set())
   const context = $('context')
-  const useCard = mountCard && (data.context || data.choices.length || data.images)
   context.classList.remove('markdown')
-  if (useCard) context.replaceChildren()
-  else if (data.context?.length>170 && data.choices.length) {
+  if (data.context?.length>170 && data.choices.length) {
     const more = el('details','')
     more.open = true
     const body = el('div','')
@@ -576,44 +547,17 @@ function displayDetail(r,data,native) {
     documents.show(body,data.context)
     context.replaceChildren(more)
   } else documents.show(context,data.context)
-  const ask = !!data.choices.length || !!data.images || !!useCard
+  const ask = !!data.choices.length || !!data.images
   $('askCard').classList.toggle('ask',ask)
-  $('askAuthor').hidden = !ask || !!useCard
+  $('askAuthor').hidden = !ask
   if (ask) {
     $('meta').textContent = [hosts.get(r.host).name,r.number && '#'+r.number].filter(Boolean).join(' · ')
-    if (!useCard) {
-      const stamp = el('time','',time(data.askedAt || r.at).slice(0,5))
-      stamp.title = fullTime(data.askedAt || r.at)
-      $('askAuthor').replaceChildren(el('strong','',r.owner),stamp)
-    }
+    const stamp = el('time','',time(data.askedAt || r.at).slice(0,5))
+    stamp.title = fullTime(data.askedAt || r.at)
+    $('askAuthor').replaceChildren(el('strong','',r.owner),stamp)
   }
-  function mount(source) {
-    if (!mountCard || detail!==data) return
-    const history = data.hasHistory && source
-    nativeCard = mountCard($('nativeCard'),{
-      eventId:source?.event || data.event,actor:source?.actor || data.actor,
-      owner:r.owner,at:source?.at || data.askedAt || r.at,waiting:data.available && !r.replied,
-      source:r.host==='local' ? source : null,context:history ? source.caption : data.context,
-      choices:data.choices,preview:previewImages,onError:error=>{
-        console.warn('原生卡片渲染失败',error)
-        queueMicrotask(()=>{
-          if (detail!==data || !nativeCard) return
-          clearCard()
-          $('children').replaceChildren()
-          $('links').replaceChildren()
-          displayDetail(r,data,null)
-        })
-      }
-    })
-    if (history) {
-      $('meta').textContent = [hosts.get(r.host).name,'#'+r.number,t('最近图文')].join(' · ')
-      syncDetail()
-    }
-    return nativeCard
-  }
-  if (useCard) mount(data.images)
-  else $('choices').replaceChildren(...data.choices.map(decision))
-  void displayImages(r,data,api,source=>nativeCard || mount(source))
+  $('choices').replaceChildren(...data.choices.map(decision))
+  void displayImages(r,data,api)
   const replyCount = data.choices.length===1 && !data.choices[0].multi ? data.choices[0].replies.length : 0
   $('compose').classList.toggle('other',replyCount>0)
   $('compose').dataset.number = replyCount ? replyCount+1 : ''
@@ -661,7 +605,6 @@ function closeDetail(restoreFocus=true) {
   drawerSize.cancel()
   $('drawer').hidden = true
   $('reading').hidden = true
-  modelControls.reset()
   selected = null
   detail = null
   $('reply').value = ''
@@ -694,9 +637,7 @@ async function openDetail(r,trigger) {
   }
   // The same card may be opened twice while its first request is still in flight.
   const selection = {...r}
-  modelControls.reset()
   selected = selection
-  $('jumpFeedback').textContent=''
   detail = null
   clearCard()
   $('links').replaceChildren()
@@ -725,11 +666,11 @@ async function openDetail(r,trigger) {
   $('reply').value = drafts.get(draftKey(r)) || ''
   showDetail(r,trigger)
   try {
-    const [data,native] = await Promise.all([request('detail',{id:r.id}),renderer])
+    const data = await request('detail',{id:r.id})
     if (selected!==selection) return
     if (data.at!==r.at || data.revision!==r.revision || (data.roundId ?? null)!==(r.roundId ?? null) ||
         data.lane!==r.lane) throw new Error(t('任务已变化，请重新打开'))
-    displayDetail(r,data,native)
+    displayDetail(r,data)
     if (selected===selection && r.lane==='done' && !r.read &&
         board.rows.some(row=>row.id===r.id && row.lane==='done' && row.roundId===r.roundId)) {
       await markRead([r],null,selection)
@@ -740,7 +681,7 @@ async function openDetail(r,trigger) {
 }
 
 async function submit(answer) {
-  if (!detail || sending || modelControls.busy()) return
+  if (!detail || sending) return
   const current = detail
   const row = selected
   const keys = answer.answers?.map(a=>a.index) ?? [answer.choice?.index ?? 'manual']
@@ -750,7 +691,7 @@ async function submit(answer) {
   feedback(t('正在提交…'))
   try {
     const result = await request('reply',{id:row.id,at:row.at,roundId:row.roundId,version:current.version,
-      revision:current.revision,...answer,confirm:true,locale,modelRevision:modelControls.revision()})
+      revision:current.revision,...answer,confirm:true,locale})
     for (const key of keys) current.receipts[key] = 'accepted'
     if (manual) drafts.delete(draftKey(row))
     if (selected && draftKey(selected)===draftKey(row)) {
@@ -762,9 +703,7 @@ async function submit(answer) {
     } else message(row.title+' · '+result)
   } catch(error) {
     if (detail===current) {
-      // A model guard runs before admission. No delivery receipt was reserved.
-      if (modelControls.blocked(error.message)) modelControls.changed(row.id)
-      else for (const key of keys) current.receipts[key] ??= 'failed'
+      for (const key of keys) current.receipts[key] ??= 'failed'
       feedback(error.message,true)
     } else message(row.title+' · '+error.message)
   } finally {
@@ -836,7 +775,6 @@ $('jump').onclick = ()=>action('jump',{id:selected.id},$('jump'))
 $('close').onclick = ()=>closeDetail()
 document.addEventListener('keydown',event=>{
   if (event.isComposing || event.defaultPrevented) return
-  if (event.key==='Escape' && modelControls.close(true)) {event.preventDefault();return}
   if (event.target.matches('input,select')) return
   if (event.key==='Escape' && (selected || state.lane)) {
     event.preventDefault()
@@ -888,28 +826,8 @@ $('quiet').onclick = ()=>{
 }
 for (const b of $('mode').children) b.onclick = ()=>switchMode(b.dataset.mode)
 if (editor) api.document.get().catch(e=>message(e.message))
-let lastReady=false
-async function probeBridge() {
-  try {
-    const result=await request('probeBridge')
-    if(result?.confirmed || result?.inactive) $('railResult').hidden=true
-    if(result?.notice) {
-      $('railResult').textContent=english?'Reload this Orca window once with ⌘R':'请按一次 ⌘R 重新加载此 Orca 窗口'
-      $('railResult').hidden=false
-    }
-    if(result?.ready!==lastReady) {
-      lastReady=!!result?.ready
-      if(lastReady) $('railResult').hidden=true
-      if(board) void fetchBoard()
-    }
-  } catch {}
-}
-void probeBridge()
-setInterval(probeBridge,5000)
-api.plugin.on('rail-progress',displayRail)
 const visible = observeVisibility(request,()=>fetchBoard())
 api.plugin.on('updated',()=>visible() && fetchBoard())
-api.plugin.on('model-changed',data=>modelControls.changed(data.id))
 api.plugin.on('reply-state',data=>{
   if (!detail || selected.id!==data.id || selected.at!==data.at || selected.roundId!==data.roundId ||
       detail.revision!==data.revision) return

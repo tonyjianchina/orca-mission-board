@@ -29,7 +29,6 @@ test('刷新时保留未变的卡片与焦点，详情过期后仍按最新目�
     children:[{title:'子任务',jump:true}]}
   const events = new Map()
   const jumps = []
-  let jumpError='无法跳转，请按 ⌘R 重新加载当前 Orca 窗口后再试'
   const copies = []
   const visibility = []
   const problems = []
@@ -40,11 +39,7 @@ test('刷新时保留未变的卡片与焦点，详情过期后仍按最新目�
       if (name==='snapshot') return summary({hosts:[host],rows:[row],at:Date.now(),problems},{[row.id]:row.at})
       if (name==='detail') return detail
       if (name==='copySession') { copies.push(input.link); return true }
-      if (name==='jump') {
-        jumps.push(input)
-        if (jumpError) throw Error(jumpError)
-        return '已打开原会话'
-      }
+      if (name==='jump') jumps.push(input)
     }
   }}
   await import('./board.js')
@@ -114,33 +109,24 @@ test('刷新时保留未变的卡片与焦点，详情过期后仍按最新目�
   assert.equal($('jump').hidden,false)
   assert.equal($('jump').textContent,'配对主机 · 原会话 ↗')
   await $('jump').onclick()
-  assert.deepEqual(jumps,[{id:row.id,tickets:true}])
-  assert.match($('jumpFeedback').textContent,/⌘R 重新加载/)
-  assert($('jumpFeedback').classList.contains('error'))
-  assert.match($('feedback').textContent,/任务已更新/)
-  await events.get('updated')()
-  assert.match($('jumpFeedback').textContent,/⌘R/)
-  jumpError=null
+  assert.deepEqual(jumps,[{id:row.id}])
 
   await openCard()
-  assert.equal($('jumpFeedback').textContent,'')
   assert.match($('context').textContent,/任务已变化/)
   assert.equal($('jump').hidden,false)
   assert.equal($('jump').textContent,'配对主机 · 原会话 ↗')
 
-  row.jump = {kind:'session',session:'a'}
+  row.jump = {kind:'chat',bot:'bot-1',session:'a'}
   await events.get('updated')()
   assert.equal($('jump').textContent,'配对主机 · 原会话 ↗')
   assert.equal(document.getElementById('conversation'),null)
   await $('jump').onclick()
   assert.equal(jumps.length,2)
-  assert.equal($('jumpFeedback').textContent,'已打开原会话')
-  assert(!$('jumpFeedback').classList.contains('error'))
   // Isolated editors can deny clipboard access. Verify the native fallback,
   // its independent title control, and that pasting alone does not navigate.
   assert.equal($('copySession').hidden,true)
   const session = '20000000-0000-4000-8000-000000000002'
-  row.jump = {kind:'chat',session}
+  row.jump = {kind:'chat',bot:'bot-1',session}
   await events.get('updated')()
   assert.equal($('copySession').hidden,false)
   assert.equal($('copySession').parentElement,$('title').parentElement)
@@ -156,7 +142,7 @@ test('刷新时保留未变的卡片与焦点，详情过期后仍按最新目�
   assert.equal(jumps.length,2)
   search.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Enter'}))
   await delay(0)
-  assert.deepEqual(jumps[2],{link,tickets:true})
+  assert.deepEqual(jumps[2],{link})
   assert.equal($('openSession').hidden,true)
   assert.equal(search.value,'')
   row.jump = null
@@ -311,72 +297,44 @@ test('新轮次与旧轮次时间相同，旧回执和迟到详情都不能标�
   assert.equal($('reading').hidden,false)
 })
 
-test('model writes block every submission path, Escape closes the selector first, stale drafts require review',async t=>{
+test('社区版隐藏活动栏与模型切换入口，过期草稿严格校验非空同会话、同轮、同修订且目标无草稿',async t=>{
   const window=setupPanel(t)
   const host={id:'local',name:'Test'}
   const session='10000000-0000-4000-8000-000000000001'
-  const row={id:'local/agent/'+session,host:host.id,lane:'needs',at:Date.now(),title:'Task',
-    source:'project',owner:'Board',canReply:true,jump:{kind:'session',session}}
-  const choice={question:'Which?',replies:[{label:'First'},{label:'Second'}]}
+  const otherSession='10000000-0000-4000-8000-000000000002'
+  let row={id:'local/agent/'+session,host:host.id,lane:'needs',at:Date.now(),roundId:'r1',title:'Task',
+    source:'project',owner:'Board',canReply:true,jump:{kind:'chat',bot:'bot-1',session},
+    question:{revision:'rev-1'}}
   const events=new Map(),sends=[]
-  const models=[{id:'a',label:'Data A',efforts:[]},{id:'b',label:'Data B',efforts:[]}]
-  let value={agent:'codex',model:'a',effort:'',models,modelRevision:'v1'}
-  let choices=[choice],writing,stateReads=0
   window.orca={plugin:{
     on:(key,fn)=>events.set(key,fn),
     async request(name,input) {
-      if (name==='snapshot') return {...summary({hosts:[host],rows:[row],at:Date.now(),problems:[]},{}),modelBridge:true}
-      if (name==='detail') return {at:row.at,revision:null,version:null,lane:row.lane,target:'session',
-        choices,available:true,receipts:{}}
-      if (name==='modelState') {stateReads++;return value}
-      if (name==='pickModel') return writing?{agent:'codex',model:value.model==='a'?'b':'a'}:null
-      if (name==='switchModel') {
-        await writing.promise
-        value={...value,model:input.model,modelRevision:'v2'}
-        return value
-      }
+      if (name==='snapshot') return summary({hosts:[host],rows:[row],at:Date.now(),problems:[]},{})
+      if (name==='detail') return {at:row.at,revision:row.question?.revision ?? null,version:null,lane:row.lane,
+        roundId:row.roundId ?? null,target:'chat',choices:[],available:true,receipts:{}}
       if (name==='reply') {sends.push(input);return 'OK'}
     }
   }}
-  await import('./board.js?model-test')
+  await import('./board.js?draft-guard-test')
   const $=id=>document.getElementById(id)
   const trusted={isTrusted:true}
+  assert.equal($('railToggle'),null)
+  assert.equal($('railOffer'),null)
+  assert.equal($('modelTrigger'),null)
+  assert.equal($('modelOptions'),null)
+
   async function open() {
     document.querySelector('.card .title').click()
-    for (let i=0;i<200 && ($('compose').hidden || $('modelTrigger').disabled);i++) await delay(5)
+    for (let i=0;i<200 && $('compose').hidden;i++) await delay(5)
     assert.equal($('compose').hidden,false)
   }
+
+  // 1. 正常场景：同轮、同非空 sessionLink、同修订、目标无草稿 -> 提供「重读并保留草稿」，重读不触发发送
   await open()
-  await $('modelTrigger').onclick(trusted)
-  assert.ok($('modelOptions').hidden && !$('drawer').hidden)
-  for (const type of ['single','multiple','combined']) {
-    if (type!=='single') {
-      choices=type==='multiple'?[{...choice,multi:true}]:[choice,choice]
-      await open()
-      for (const b of document.querySelectorAll('.decision .option-row:first-child .option')) b.onclick(trusted)
-    }
-    $('reply').value='draft'
-    $('reply').oninput()
-    writing=Promise.withResolvers()
-    const changing=$('modelTrigger').onclick(trusted)
-    await delay(0)
-    assert.ok($('send').disabled && $('submitAll').disabled)
-    assert.equal($('reply').readOnly,false)
-    $('send').onclick(trusted)
-    $('reply').onkeydown({...trusted,key:'Enter',preventDefault(){}})
-    $('submitAll').onclick(trusted)
-    for (const b of $('choices').querySelectorAll('button')) {
-      assert.ok(b.disabled)
-      b.onclick(trusted)
-    }
-    assert.deepEqual(sends,[])
-    writing.resolve()
-    await changing
-    assert.equal($('reply').value,'draft')
-    assert.equal($('send').disabled,false)
-  }
+  $('reply').value='draft-1'
+  $('reply').oninput()
   window.dispatchEvent(new window.Event('pagehide'))
-  row.at++
+  row={...row,at:row.at+1}
   assert.equal(await events.get('updated')(),false)
   window.dispatchEvent(new window.Event('pageshow'))
   for (let i=0;i<100 && !$('reply').readOnly;i++) await delay(5)
@@ -384,16 +342,69 @@ test('model writes block every submission path, Escape closes the selector first
   assert.equal($('feedback').querySelector('button').textContent,'重读并保留草稿')
   $('feedback').querySelector('button').click()
   await delay(10)
-  assert.equal($('reply').value,'draft')
+  assert.equal($('reply').value,'draft-1')
   assert.equal($('send').disabled,false)
   assert.deepEqual(sends,[])
-  const before=stateReads
+
+  // 2. 目标键已有草稿时拒迁，防止覆写目标草稿
+  const existingAt = row.at + 10
+  row={...row,at:existingAt}
+  await events.get('updated')()
+  await open()
+  $('reply').value='target-draft'
+  $('reply').oninput()
+  row={...row,at:existingAt-1}
+  await events.get('updated')()
+  await open()
+  $('reply').value='source-draft'
+  $('reply').oninput()
+  row={...row,at:existingAt}
+  await events.get('updated')()
+  assert.equal($('feedback').querySelector('button'),null)
+  assert.match($('feedback').textContent,/任务已更新，请重新打开详情/)
+  await open()
+  assert.equal($('reply').value,'target-draft')
+
+  // 3. 跨会话、换轮、换题（revision 变化）、双空 sessionLink 均禁止迁移草稿
+  for (const mutation of [
+    {at:row.at+20,jump:{kind:'chat',bot:'bot-1',session:otherSession}},
+    {at:row.at+30,roundId:'r2'},
+    {at:row.at+40,question:{revision:'rev-2'}}
+  ]) {
+    const base = {id:'local/agent/'+session,host:host.id,lane:'needs',at:mutation.at-1,roundId:'r1',title:'Task',
+      source:'project',owner:'Board',canReply:true,jump:{kind:'chat',bot:'bot-1',session},question:{revision:'rev-1'}}
+    row=base
+    await events.get('updated')()
+    await open()
+    $('reply').value='sensitive-draft'
+    $('reply').oninput()
+    row={...base,...mutation}
+    await events.get('updated')()
+    assert.equal($('feedback').querySelector('button'),null)
+    assert.match($('feedback').textContent,/任务已更新，请重新打开详情/)
+  }
+
+  // 双空 sessionLink（例如缺少可编码会话链接的可回复行）也不允许自动迁移
+  row={id:'local/agent/no-link',host:host.id,lane:'needs',at:Date.now()+100,roundId:null,title:'NoLink',
+    source:'project',owner:'Board',canReply:true,jump:{kind:'workspace',id:'repo::/a'},question:{revision:null}}
+  await events.get('updated')()
+  await open()
+  $('reply').value='no-link-draft'
+  $('reply').oninput()
+  row={...row,at:row.at+1}
+  await events.get('updated')()
+  assert.equal($('feedback').querySelector('button'),null)
+  assert.match($('feedback').textContent,/任务已更新，请重新打开详情/)
+
+  // 4. 恢复正常单次发送
+  row={id:'local/agent/'+session,host:host.id,lane:'needs',at:Date.now()+200,roundId:'r3',title:'Task',
+    source:'project',owner:'Board',canReply:true,jump:{kind:'chat',bot:'bot-1',session},question:{revision:'rev-3'}}
+  await events.get('updated')()
+  await open()
+  $('reply').value='final-reply'
+  $('reply').oninput()
   $('send').onclick(trusted)
   await delay(10)
   assert.equal(sends.length,1)
-  assert.equal(stateReads,before,'should not read the old task version immediately after sending')
-  row.at++
-  await events.get('updated')()
-  await delay(10)
-  assert.equal(stateReads,before+1,'refresh the new task revision once it arrives')
+  assert.equal(sends[0].text,'final-reply')
 })

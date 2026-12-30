@@ -1,14 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdir,mkdtemp,readFile,writeFile,rm,realpath,symlink} from 'node:fs/promises'
+import {lstat,mkdir,mkdtemp,readFile,writeFile,rm,realpath,symlink} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {dirname,join} from 'node:path'
-import {imageInfo,imageChunk,latestIllustration} from './attachments.mjs'
+import {execFileSync} from 'node:child_process'
+import {imageInfo,imageChunk,latestIllustration,readComment} from './attachments.mjs'
 import {build,summary,badge,syncReplies} from './model.mjs'
 import {collector,day} from './sources.mjs'
 import {initial,select,directoryFor,ownerKey,searchDirectory} from './panel/filter.js'
-import {navigate,pairedNavigation,replyHandler,showBoard} from './actions.mjs'
-import {findPython,installationKey} from './rail/lifecycle.mjs'
+import {conversationLock,installationKey,navigate,replyHandler,resolveNavigationTarget,showBoard} from './actions.mjs'
+import activate, {deactivate} from './worker.mjs'
 
 const accepted = {status:'accepted',receipt:{orcaSessionId:'thread',requestId:'request'}}
 const now = 1798289000000
@@ -54,7 +55,7 @@ test('详情按事件分片取图，快照和详情元数据不泄露路径，�
   await assert.rejects(imageChunk(row,input,root))
 })
 
-test('仅在没有待答提问时回看同一事项最近图文，排除历史答题选项',async ()=>{
+test('仅在没有待答提问时回看同一事项最近图文，排除历史答题选项，并清洗非法图片条目与回溯有效事件',async ()=>{
   const row = {...item,host:'local',status:'in_progress',question:null}
   const images = [{name:'a.jpg',path:'/a.jpg',bytes:12}]
   const ask = {context:'整站预览',questions:[{prompt:'发布？',options:[{label:'是'},{label:'否'}]}]}
@@ -68,6 +69,25 @@ test('仅在没有待答提问时回看同一事项最近图文，排除历史�
   assert.equal(await latestIllustration({...row,question:{event:'e4'}},run),null)
   assert.equal(await latestIllustration({...row,uid:'other'},run),null)
   assert.equal(await latestIllustration({...row,host:'peer'},run),null)
+
+  // 异常样例：混合无效条目、零/负/非安全整数字节、ask 无 context、非数组、最新图文全无效时回溯上一条有效图文
+  assert.deepEqual(readComment(null),{images:[],caption:''})
+  assert.deepEqual(readComment({images:'bad',ask:{}}),{images:[],caption:''})
+  const mixed = readComment({
+    images:[null,{name:'ok.png',path:'/ok.png',bytes:100},{name:'zero.png',path:'/z.png',bytes:0},
+      {name:'neg.png',path:'/n.png',bytes:-5},{name:'float.png',path:'/f.png',bytes:1.5},
+      {name:'huge.png',path:'/h.png',bytes:Number.MAX_SAFE_INTEGER+1},{name:123,path:'/x.png',bytes:10}],
+    text:'纯文本说明'
+  })
+  assert.deepEqual(mixed,{images:[{name:'ok.png',path:'/ok.png',bytes:100}],caption:'纯文本说明'})
+  const fallbackEvents = [
+    {kind:'commented',id:'valid-prev',at:1,data:{images:[{name:'prev.png',path:'/prev.png',bytes:64}],text:'上一条有效'}},
+    {kind:'commented',id:'all-invalid',at:2,data:{images:[{name:'bad.png',path:'/bad.png',bytes:0}],text:'无效图文'}}
+  ]
+  const fallback = await latestIllustration(row,async()=>({item:row,events:fallbackEvents}))
+  assert.equal(fallback.event,'valid-prev')
+  assert.equal(fallback.caption,'上一条有效')
+  assert.equal(await latestIllustration(row,async()=>({item:row,events:[fallbackEvents[1]]})),null)
 })
 
 test('同一派发、会话、工作区只计一次，主机间同号事项独立',()=>{
@@ -246,13 +266,13 @@ test('等待列跨主机按开始时间升序，同一时间按最近更新排�
   assert.deepEqual(ids(filtered.groups[0].rows),['same','early','tomorrow','pending'])
 })
 
-test('跳转仅使用工作进程解析的会话和工作区，独立主机路由',async()=>{
+test('基础模式跳转仅使用工作进程解析的会话和工作区，独立主机路由',async()=>{
   const calls = []
   const run = async (...args)=>calls.push(args)
   await navigate(null,board.rows[1],null,run)
-  await navigate(null,board.rows[0],0,assert.fail,run)
+  await navigate(null,board.rows[0],0,run)
   assert.deepEqual(calls[0],['peer',['bot','chats','open','thread','--bot','a','--focus']])
-  assert.deepEqual(calls[1],['local',{kind:'session',id:'repo::/a',session:'worker'}])
+  assert.deepEqual(calls[1],['local',['worktree','activate','--worktree','id:repo::/a']])
 })
 
 test('所有卡片都有跳转入口，隐藏看板工作区与无会话事项也解析出目标',()=>{
@@ -280,15 +300,71 @@ test('所有卡片都有跳转入口，隐藏看板工作区与无会话事项�
   assert.ok(summary(result,{}).rows.every(row=>row.jump))
 })
 
-test('已关闭的项目会话按原主机与会话 ID 直达原标签页，无需读取记录',async()=>{
+test('无工作区信息的已关闭项目会话保留裸 session 链接，基础模式解析为无跳转目标且不调用 CLI',async()=>{
   const session = '12345678-abcd-abcd-abcd-123456789abc'
   const old = {id:'local/agent/'+session,host:'local',lane:'done',at:now,
     source:'project',owner:'checkout',title:'已关闭的任务'}
   const result = build({data:[data],problems:[]},now+day+1,{[old.id]:old})
   const row = result.rows.find(r=>r.id===old.id)
   assert.deepEqual(row.jump,{kind:'session',session})
-  const opened = await navigate(null,row,null,assert.fail,(host,dest)=>[host,dest])
-  assert.deepEqual(opened,['local',{kind:'session',session}])
+  assert.equal(resolveNavigationTarget(row),null)
+  await assert.rejects(navigate(null,row,null,assert.fail),/没有可用的跳转目标/)
+})
+
+test('同名 Bot 歧义与归档场景：双阶段均不猜 Bot、item UUID 不生成会话跳转、项目工作区并列不误跳',async()=>{
+  const session = '12345678-abcd-abcd-abcd-123456789abc'
+  const itemUid = '99999999-abcd-abcd-abcd-123456789abc'
+  const dupBots = [{id:'bot-a',name:'重名Bot'},{id:'bot-b',name:'重名Bot'}]
+  const ambiguousAgent = {orcaSessionId:session,worktreeId:'folder:dup-bot',kind:'chat',
+    workspace:'重名Bot',state:'done',updatedAt:now,title:'未确认归属对话'}
+  // 阶段 1：同名 Bot A/B 存在且 chats 未能唯一确认该会话归属 -> botId 为 null，基础模式不向任意 Bot 调用 open
+  const live = build({data:[{...data,bots:dupBots,items:[],agents:[ambiguousAgent],chats:[]}],problems:[]},now)
+  const liveRow = live.rows.find(r=>r.id==='local/agent/'+session)
+  assert.equal(liveRow.botId,null)
+  assert.deepEqual(liveRow.jump,{kind:'session',session})
+  assert.equal(resolveNavigationTarget(liveRow),null)
+  await assert.rejects(navigate(null,liveRow,null,assert.fail),/没有可用的跳转目标/)
+
+  // 阶段 2：移除 agent 后从 inbox 归档恢复 -> 依然不得凭同名猜 Bot，也不得在旧 Bot 删除并重建同名 Bot 后误跳
+  const retained = {
+    [liveRow.id]:{id:liveRow.id,host:'local',lane:'done',at:now,title:liveRow.title,source:'bot',owner:'重名Bot',note:'',number:null},
+    ['local/agent/22222222-abcd-abcd-abcd-123456789abc']:{
+      id:'local/agent/22222222-abcd-abcd-abcd-123456789abc',host:'local',lane:'done',at:now,
+      title:'旧 Bot 删除后同名重建',source:'bot',owner:'唯一新Bot',botId:'deleted-bot-id',note:'',number:null
+    },
+    ['local/item/'+itemUid]:{
+      id:'local/item/'+itemUid,host:'local',lane:'done',at:now,
+      title:'归档事项 UUID 反例',source:'bot',owner:'有效Bot',botId:'valid-bot-id',
+      jump:{kind:'chat',bot:'spoofed-bot',session},note:'',number:7
+    },
+    ['local/agent/33333333-abcd-abcd-abcd-123456789abc']:{
+      id:'local/agent/33333333-abcd-abcd-abcd-123456789abc',host:'local',lane:'done',at:now,
+      title:'有效持久 botId 归档',source:'bot',owner:'有效Bot',botId:'valid-bot-id',note:'',number:null
+    }
+  }
+  const currentBots = [{id:'recreated-bot-id',name:'唯一新Bot'},{id:'valid-bot-id',name:'有效Bot'},...dupBots]
+  const restored = build({data:[{...data,bots:currentBots,items:[],agents:[]}],problems:[]},now+day+1,retained)
+  const byId = id => restored.rows.find(r=>r.id===id)
+  assert.equal(resolveNavigationTarget(byId(liveRow.id)),null)
+  assert.equal(byId('local/agent/22222222-abcd-abcd-abcd-123456789abc').botId,null)
+  assert.equal(resolveNavigationTarget(byId('local/agent/22222222-abcd-abcd-abcd-123456789abc')),null)
+  // <host>/item/<uuid> 即使带有效 botId 也不得提取为会话链接或 chat 跳转
+  const archivedItem = byId('local/item/'+itemUid)
+  assert.equal(archivedItem.jump,null)
+  assert.equal(summary(restored,{}).rows.find(r=>r.id==='local/item/'+itemUid).sessionLink,null)
+  // 持久 botId 匹配当前主机 Bot 且为 agent/<uuid> -> 合法 chat 跳转
+  assert.deepEqual(byId('local/agent/33333333-abcd-abcd-abcd-123456789abc').jump,
+    {kind:'chat',bot:'valid-bot-id',session:'33333333-abcd-abcd-abcd-123456789abc'})
+
+  // 项目工作区启发式匹配出现并列最高分时返回 null
+  const tiedSpaces = [
+    {id:'identity:one',path:'/a',name:'dup',project:'dup',status:{state:'inactive',lastActivityAt:now}},
+    {id:'identity:two',path:'/b',name:'dup',project:'dup',status:{state:'inactive',lastActivityAt:now}}
+  ]
+  const tiedArchived = {'local/agent/tied':{id:'local/agent/tied',host:'local',lane:'done',at:now,
+    title:'并列',source:'project',owner:'dup',note:'',number:null}}
+  const tiedResult = build({data:[{...data,spaces:tiedSpaces,trees:[],agents:[],items:[]}],problems:[]},now+day+1,tiedArchived)
+  assert.equal(tiedResult.rows.find(r=>r.id==='local/agent/tied').jump,null)
 })
 
 test('缺少会话 ID 的跨天摘要按所属工作区补出跳转目标',()=>{
@@ -345,19 +421,20 @@ test('配对项目保留原始工作树和会话 ID，主卡与派发子任务�
   assert.deepEqual(child.jump,{kind:'session',id:'repo::/a',session:'worker'})
 })
 
-test('已加载的配对 Bot 对话和关联事项按原标签定位',async()=>{
+test('已加载的配对 Bot 对话和关联事项经基础模式通过 CLI 打开原会话',async()=>{
   const agents = ['thread','loose'].map(orcaSessionId=>({...remote.agents[0],
     workspace:'测试',orcaSessionId,worktreeId:'folder:peer-bot'}))
   const feed = {...remote,bots:[{id:'a',name:'测试'}],agents}
   const {rows} = build({data:[feed],problems:[]},now)
   for (const session of ['thread','loose']) {
+    const calls = []
     const row = rows.find(r=>r.session===session)
-    assert.deepEqual(await navigate(null,row,null,assert.fail,(host,dest)=>[host,dest]),
-      ['peer',{kind:'chat',bot:'a',session,id:'folder:peer-bot'}])
+    assert.equal(await navigate(null,row,null,async (...args)=>calls.push(args)),'已向配对主机请求打开会话')
+    assert.deepEqual(calls,[['peer',['bot','chats','open',session,'--bot','a','--focus']]])
   }
 })
 
-test('共享 Bot 主会话的所有事项都定位同一标签，独立会话和其他 Bot 分开处理',async()=>{
+test('共享 Bot 主会话的所有事项都定位同一会话，独立会话和其他 Bot 分开处理',async()=>{
   const agents = ['thread','other'].map(orcaSessionId=>({...remote.agents[0],
     workspace:'测试',orcaSessionId,worktreeId:'folder:peer-bot'}))
   const shared = {...remote.items[0],links:[]}
@@ -371,55 +448,61 @@ test('共享 Bot 主会话的所有事项都定位同一标签，独立会话和
   const {rows} = build({data:[feed],problems:[]},now)
   const task = uid=>rows.find(row=>row.id==='peer/item/'+uid)
   for (const [uid,session] of [['older','thread'],['newer','thread'],['independent','other']]) {
-    assert.deepEqual(await navigate(null,task(uid),null,assert.fail,(host,dest)=>[host,dest]),
-      ['peer',{kind:'chat',bot:'a',session,id:'folder:peer-bot'}])
+    const calls = []
+    await navigate(null,task(uid),null,async (...args)=>calls.push(args))
+    assert.deepEqual(calls,[['peer',['bot','chats','open',session,'--bot','a','--focus']]])
   }
   assert.deepEqual(task('mismatch').jump,{kind:'chat',bot:'b',session:'thread'})
 })
 
-test('只有发起跳转的面板可领取一次，过期回执、并发点击和缺失工作区不会误报成功',async()=>{
-  let exchange,signal,claim
-  const panel = {id:'window-A',surface:'editor'}
-  const orca = {commands:{register(name,handler){
-    assert.equal(name,'navigatePaired')
-    exchange = handler
-  }},panels:{handle(name,handler){
-    assert.equal(name,'claimNavigation')
-    claim = handler
-  }},host:{call:async (name,input)=>{
-    assert.equal(name,'statusBar.update')
-    signal = input
-  }}}
-  const navigation = pairedNavigation(orca)
-  const task = {host:'peer',jump:{kind:'remote',id:'repo::/a'},
-    children:[{jump:{kind:'worktree',id:'repo::/b'}}]}
-  const jump = child=>navigate(orca,task,child,assert.fail,(host,dest)=>navigation.open(host,dest,panel))
-  const first = await jump()
-  assert.equal(signal.visible,false)
-  const token = signal.text
-  assert.equal(first.ticket,token)
-  assert.match(token,/^editor:/)
-  assert.equal(navigation.pulse(),token)
-  assert.deepEqual(await navigation.result(token),first)
-  assert.equal(claim({token:'old'},{panel}),null)
-  assert.equal(claim({token},{panel:{...panel,id:'window-B'}}),null)
-  assert.equal(exchange({token,result:'opened'}),null)
-  assert.deepEqual(claim({token},{panel}),{host:'peer',worktree:'repo::/a',session:null})
-  assert.equal(claim({token},{panel}),null)
-  assert.equal(navigation.pulse(),null)
-  await assert.rejects(jump(0),/正在打开/)
-  exchange({token,result:'opened'})
-  assert.match(await navigation.result(token),/已打开工作区/)
-  await assert.rejects(navigation.result(token),/过期/)
-  const second = await jump(0)
-  assert.equal(exchange({token,result:'opened'}),null)
-  assert.equal(claim({token:signal.text},{panel}).worktree,'repo::/b')
-  exchange({token:signal.text,result:'missing'})
-  await assert.rejects(navigation.result(second.ticket),/找不到对应工作区/)
-  const third = navigation.open('peer',{id:'repo::/a',session:'chat-id'},panel)
-  assert.equal(claim({token:third.ticket},{panel}).session,'chat-id')
-  exchange({token:third.ticket,result:'tab-missing'})
-  await assert.rejects(navigation.result(third.ticket),/未找到原会话标签页/)
+test('并发锁覆盖 /clear 后的会话别名并保持跨主机并行，异常自动释放且不写字符串回执',async()=>{
+  const lock = conversationLock()
+  const storage = new Map()
+  const gate = Promise.withResolvers()
+  const sent = []
+  const aliasedItem = {...item,chat:{id:'old-id'}}
+  const run = async (host,args)=>{
+    if (args[0]==='bot') return {item:aliasedItem}
+    if (args[1]==='show') {
+      const id = args[2].replace('orca_session_id:','')
+      return {kind:'chat',orcaSessionId:id,places:[{kind:'chat',orcaSessionId:id,updatedAt:now,
+        paneKey:'structured-agent-session-live-alias:pane-1'}]}
+    }
+    sent.push([host,args])
+    if (host==='local') await gate.promise
+    return {status:'accepted',receipt:{orcaSessionId:args[2].replace('orca_session_id:',''),requestId:'req-'+sent.length}}
+  }
+  const reply = replyHandler(run,storage,lock)
+  const firstTask = build({data:[{...data,items:[aliasedItem]}],problems:[]},now).rows[0]
+  const aliasTask = {...board.rows[0],id:'local/item/other',host:'local',session:'live-alias',number:null,question:null,version:null}
+  const peerTask = {...board.rows[0],host:'peer',session:'old-id',number:null,question:null,version:null}
+  const firstInput = {version:7,at:now,revision:firstTask.question.revision,text:'首条回复',confirm:true}
+  const aliasInput = {version:null,at:now,revision:null,text:'别名并发',confirm:true}
+  const peerInput = {version:null,at:now,revision:null,text:'跨主机并发',confirm:true}
+
+  const firstPromise = reply(firstTask,firstInput)
+  // 等待首条通过 checkDestination 并占住 old-id + live-alias
+  for (let i=0;i<50 && sent.length<1;i++) await new Promise(r=>setTimeout(r,5))
+  // 预写回执必须是按 key 索引的对象，而非字符串
+  const stored = [...storage.values()][0]
+  assert.deepEqual(stored,{manual:'unknown'})
+  // 同主机以 /clear 后当前会话别名并发发送必须被锁拦截
+  await assert.rejects(reply(aliasTask,aliasInput),/当前会话正在发送/)
+  // 不同主机相同 session ID 允许并行发送
+  await reply(peerTask,peerInput)
+  assert.equal(sent.length,2)
+  gate.resolve()
+  await firstPromise
+  assert.deepEqual([...storage.values()][0],{manual:'accepted'})
+
+  // 异常释放锁后允许新的合法会话再次使用同一锁
+  const failing = replyHandler(async (host,args)=>{
+    if (args[1]==='show') throw new Error('network_down')
+    return accepted
+  },new Map(),lock)
+  await assert.rejects(failing(aliasTask,aliasInput),/network_down/)
+  await reply(aliasTask,aliasInput)
+  assert.equal(sent.length,3)
 })
 
 test('重复打开复用同一文件，只隐藏精确匹配的本机看板文件夹',async t=>{
@@ -456,8 +539,20 @@ test('重复打开复用同一文件，只隐藏精确匹配的本机看板文�
   await rm(file)
   await symlink(join(root,'other'),file)
   await assert.rejects(open,/看板文件无效/)
-  await assert.rejects(showBoard(run,null,directory),/无法定位/)
-  assert.equal(calls.length,9)
+  // plugin open 被拒时绝不执行 repo show / repo hide
+  await rm(file)
+  const failedCalls = []
+  await assert.rejects(showBoard(async (host,args)=>{
+    failedCalls.push([host,...args])
+    throw new Error('open_denied')
+  },'local.mission-board',directory),/open_denied/)
+  assert.deepEqual(failedCalls,[['local','plugin','open','local.mission-board','--editor',file]])
+  // 校验失败时零建目录、零写文件、零调用 CLI
+  const missingDir = join(root,'never-created')
+  const zeroCalls = []
+  await assert.rejects(showBoard(async (...args)=>zeroCalls.push(args),null,missingDir),/无法定位/)
+  assert.equal(zeroCalls.length,0)
+  await assert.rejects(lstat(missingDir))
 })
 
 test('看板的专用工作区从本机和配对主机目录排除，保留其他同名项目',async()=>{
@@ -465,7 +560,7 @@ test('看板的专用工作区从本机和配对主机目录排除，保留其�
   const other = {path:'/project/任务看板',displayName:'任务看板'}
   const run = async ()=>({hosts:[{kind:'environment',id:'peer'}],bots:[],agents:[],
     worktrees:[{path},other],projects:[],workers:[]})
-  const collect = collector({host:{call:async()=>({workspaces:[{path},{path,hostId:'runtime:peer'},other]})}},run)
+  const collect = collector({host:{call:async()=>({workspaces:[{path},{path,hostId:'runtime:peer'},other]})}},run,{hostName:'本机'})
   const feed = await collect()
   assert.deepEqual(feed.problems,[])
   assert.equal(feed.data.length,2)
@@ -475,18 +570,7 @@ test('看板的专用工作区从本机和配对主机目录排除，保留其�
   }
 })
 
-test('活动栏可从精简 PATH 启动系统 Python，跳过无效解释器和相对目录',async()=>{
-  const detect = (available,path='/usr/bin:/bin')=>findPython(async file=>{
-    if (file!==available) throw new Error('unavailable')
-  },path)
-  assert.equal(await detect('/usr/bin/python3'),'/usr/bin/python3')
-  assert.equal(await detect('/opt/homebrew/bin/python3'),'/opt/homebrew/bin/python3')
-  assert.equal(await detect('/usr/local/bin/python3',''),'/usr/local/bin/python3')
-  assert.equal(await detect('/custom/bin/python3',':.:/custom/bin'),'/custom/bin/python3')
-  assert.equal(await detect('python3',':.'),null)
-})
-
-test('只有 Orca 当前安装的看板可启用活动栏，中间编辑区使用同一个插件键',async t=>{
+test('严格校验 Orca 已安装插件目录、current、普通文件与符号链接，拒绝坏哈希与普通克隆目录',async t=>{
   const plugins = await realpath(await mkdtemp(join(tmpdir(),'board-plugins-')))
   t.after(()=>rm(plugins,{recursive:true,force:true}))
   const directory = join(plugins,'任务看板')
@@ -494,10 +578,10 @@ test('只有 Orca 当前安装的看板可启用活动栏，中间编辑区使�
   for (const key of ['local.mission-board','tonyjianchina.mission-board','other-org.mission-board','other.plugin']) {
     const parent = join(plugins,key)
     const root = join(parent,hash)
-    const script = join(root,'rail/restore.py')
+    const workerFile = join(root,'worker.mjs')
     const manifest = join(root,'orca-plugin.json')
-    await mkdir(dirname(script),{recursive:true})
-    await writeFile(script,'')
+    await mkdir(root,{recursive:true})
+    await writeFile(workerFile,'export default function(){}')
     await writeFile(manifest,JSON.stringify({id:'mission-board',main:'worker.mjs'}))
     assert.equal(installationKey(root,plugins),null)
     await writeFile(join(parent,'current'),hash)
@@ -514,9 +598,132 @@ test('只有 Orca 当前安装的看板可启用活动栏，中间编辑区使�
       return {repo:{path:directory,kind:'folder',id:'board',hiddenAt:now}}
     },found,directory)
     assert.deepEqual(calls[0],['local','plugin','open',key,'--editor',join(directory,'任务看板.orcaboard')])
+    // 旧 current 不匹配 -> 拒绝
+    await writeFile(join(parent,'current'),'b'.repeat(64))
+    assert.equal(installationKey(root,plugins),null)
+    await writeFile(join(parent,'current'),hash)
+    // manifest id 错误 -> 拒绝
     await writeFile(manifest,JSON.stringify({id:'wrong',main:'worker.mjs'}))
     assert.equal(installationKey(root,plugins),null)
+    await writeFile(manifest,JSON.stringify({id:'mission-board',main:'worker.mjs'}))
+    // worker.mjs 为符号链接 -> 拒绝
+    const decoy = join(plugins,'decoy.mjs')
+    await writeFile(decoy,'')
+    await rm(workerFile)
+    await symlink(decoy,workerFile)
+    assert.equal(installationKey(root,plugins),null)
   }
+  // 坏哈希与普通克隆目录 -> 拒绝
+  const badHash = join(plugins,'local.mission-board','not-a-64-hex')
+  await mkdir(badHash,{recursive:true})
+  await writeFile(join(badHash,'worker.mjs'),'')
+  await writeFile(join(badHash,'orca-plugin.json'),JSON.stringify({id:'mission-board',main:'worker.mjs'}))
+  assert.equal(installationKey(badHash,plugins),null)
+  const plainClone = join(plugins,'plain-clone')
+  await mkdir(plainClone,{recursive:true})
+  await writeFile(join(plainClone,'worker.mjs'),'')
+  await writeFile(join(plainClone,'orca-plugin.json'),JSON.stringify({id:'mission-board',main:'worker.mjs'}))
+  assert.equal(installationKey(plainClone,plugins),null)
+})
+
+test('真实 worker 离线激活验证精确注册集合、counts 载荷、1.7.2 数据标读重启与导入期零外部调用',async t=>{
+  // 1. 内存宿主完整生命周期：预置 1.7.2 completion-v2 -> snapshot -> mark -> deactivate -> 新实例重读
+  const liveNow = Date.now()
+  const doneAgent = {...data.agents[0],state:'done',updatedAt:liveNow,lastAssistantMessage:'完成交付'}
+  const doneId = 'local/agent/worker'
+  const storage = new Map([['completion-v2',{
+    since:liveNow-day,
+    seen:{},
+    inbox:{},
+    rounds:{[doneId]:{id:liveNow-100,at:liveNow-100,floor:10,start:10}}
+  }]])
+  function makeHost() {
+    const commands = new Map(), panels = new Map(), events = new Map(), statusUpdates = []
+    const orca = {
+      storage:{get:async k=>storage.get(k),set:async(k,v)=>storage.set(k,structuredClone(v))},
+      host:{call:async (name,input)=>{
+        if (name==='statusBar.update') { statusUpdates.push(input); return }
+        if (name==='workspace.list') return {workspaces:[]}
+        return {opened:true}
+      }},
+      commands:{register:(n,fn)=>commands.set(n,fn)},
+      panels:{handle:(n,fn)=>panels.set(n,fn),post(){}},
+      events:{on:(n,fn)=>events.set(n,fn)}
+    }
+    return {orca,commands,panels,events,statusUpdates}
+  }
+  const deps = {
+    collector:()=>async()=>({data:[{...data,items:[],agents:[doneAgent],spaces:[],trees:[]}],problems:[]}),
+    readBotSidebar:async()=>({}),
+    cli:async()=>{throw new Error('unexpected_real_cli')},
+    showBoard:async()=>{}
+  }
+  const first = makeHost()
+  activate(first.orca,deps)
+  t.after(()=>deactivate())
+  assert.deepEqual([...first.commands.keys()].sort(),['showBoard'])
+  assert.deepEqual([...first.events.keys()].sort(),['agent.status.changed','workspace.changed'])
+  assert.deepEqual([...first.panels.keys()].sort(),[
+    'copySession','detail','drawerWidth','illustration','image','jump','mark',
+    'openTaskFile','reply','sidebarWidth','snapshot','visibility','wide'
+  ])
+  const snap1 = await first.panels.get('snapshot')({mode:'group'},{panel:{id:'p1',surface:'panel'}})
+  assert.equal(snap1.problems.length,0)
+  assert.equal(snap1.rows.length,1)
+  assert.equal(snap1.rows[0].read,false)
+  assert.ok(first.statusUpdates.length>=1)
+  assert.ok(first.statusUpdates.every(s=>s.id==='counts'))
+  // 标读并重启新实例，验证已读持久化留存
+  await first.panels.get('mark')({rows:[{id:doneId,at:snap1.rows[0].at,roundId:snap1.rows[0].roundId}]})
+  await deactivate()
+
+  const second = makeHost()
+  activate(second.orca,deps)
+  const snap2 = await second.panels.get('snapshot')({mode:'group'},{panel:{id:'p2',surface:'panel'}})
+  assert.equal(snap2.rows[0].read,true)
+  assert.equal(snap2.counts.unread,0)
+  await deactivate()
+
+  // 2. 独立子进程验证：动态导入 worker.mjs 期间绝不触发真实子进程（含 /bin/hostname）或用户目录读取
+  const probe = execFileSync(process.execPath,['--input-type=module','-e',`
+    import assert from 'node:assert/strict'
+    import {syncBuiltinESMExports} from 'node:module'
+    import cp from 'node:child_process'
+    import fs from 'node:fs'
+    let forbidden = 0
+    const origExecFileSync = cp.execFileSync
+    const origExecFile = cp.execFile
+    const origReadFileSync = fs.readFileSync
+    const homeOrca = process.env.HOME + '/Library/Application Support/orca'
+    cp.execFileSync = (...args) => { forbidden++; return origExecFileSync(...args) }
+    cp.execFile = (...args) => { forbidden++; return origExecFile(...args) }
+    fs.readFileSync = (p, ...rest) => {
+      if (String(p).startsWith(homeOrca)) forbidden++
+      return origReadFileSync(p, ...rest)
+    }
+    syncBuiltinESMExports()
+    const mod = await import(${JSON.stringify(new URL('./worker.mjs',import.meta.url).href)})
+    assert.equal(forbidden, 0, 'import must not spawn external processes')
+    const panels = new Map(), storage = new Map()
+    mod.default({
+      storage:{get:async k=>storage.get(k),set:async(k,v)=>storage.set(k,v)},
+      host:{call:async()=>({workspaces:[]})},
+      commands:{register(){}},
+      panels:{handle:(n,fn)=>panels.set(n,fn),post(){}},
+      events:{on(){}}
+    },{
+      collector:()=>async()=>({data:[{host:{id:'local',name:'Mock'},bots:[],items:[],chats:[],times:new Map(),agents:[],trees:[],hiddenTrees:[],projects:[],workers:[],spaces:[],hiddenSpaces:[]}],problems:[]}),
+      readBotSidebar:async()=>({}),
+      cli:async()=>{forbidden++; return {}},
+      showBoard:async()=>{forbidden++}
+    })
+    const snap = await panels.get('snapshot')({mode:'group'},{panel:{id:'p',surface:'panel'}})
+    assert.equal(snap.problems.length, 0)
+    await mod.deactivate()
+    assert.equal(forbidden, 0)
+    console.log('ISOLATED_IMPORT_OK')
+  `],{encoding:'utf8'})
+  assert.match(probe,/ISOLATED_IMPORT_OK/)
 })
 
 test('未显示为标签页的 Bot 聊天通过归属和关闭状态复核，选项只供用户选择',async()=>{

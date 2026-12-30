@@ -15,20 +15,144 @@ jobs:
           node-version: 22.14.0
       - name: Install test tools outside the plugin
         run: |
-          cp plugin/native/package*.json .
+          cp plugin/.github/test-deps/package*.json .
           npm ci --ignore-scripts --no-audit --no-fund
-      - name: Run tests and package tracked files
+      - name: Run tests, compliance gates and package tracked files
         working-directory: plugin
         run: |
           set -euo pipefail
           node --test
-          node rail/test_navigation.cjs | tee ../navigation.log
-          grep -Eq 'passed [1-9][0-9]* cases' ../navigation.log
-          python3 -B -m unittest discover -s rail -p 'test_*.py' -v 2>&1 | tee ../python.log
-          for group in PureFixture Synthetic327 C1 C2; do
-            grep -Eq "[.]$group([.)]).*ok$" ../python.log
-          done
-          bash rail/check-archive.sh
+
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          git archive HEAD | tar -x -C "$tmp"
+
+          # Verify unpacked archive in complete isolation (no parent node_modules)
+          env -u NODE_PATH -u NODE_OPTIONS node --input-type=module - "$tmp" <<'EOF'
+          import assert from 'node:assert/strict'
+          import {lstatSync, readdirSync, readFileSync, existsSync} from 'node:fs'
+          import {join, extname, relative} from 'node:path'
+          import {pathToFileURL} from 'node:url'
+          import {syncBuiltinESMExports} from 'node:module'
+          import cp from 'node:child_process'
+          import fs from 'node:fs'
+
+          const root = process.argv[2]
+          for (const banned of ['rail', 'native', 'upgrade_watch.py', 'node_modules', '.orca/qa',
+            'model-bridge.mjs', 'session-model.mjs', 'navigation-tickets.mjs', 'panel/rail.js',
+            'panel/bridge-upgrade.js', 'panel/model-switcher.js', 'panel/native-detail.js']) {
+            assert.equal(existsSync(join(root, banned)), false, 'forbidden path present: ' + banned)
+          }
+
+          const manifest = JSON.parse(readFileSync(join(root, 'orca-plugin.json'), 'utf8'))
+          assert.deepEqual(manifest.contributes.commands.map(c => c.id), ['showBoard'])
+          assert.deepEqual(manifest.contributes.statusBarItems.map(s => s.id), ['counts'])
+
+          const codeExts = new Set(['.mjs', '.js', '.cjs', '.html', '.css', '.json', '.py', '.sh', '.yml', '.yaml'])
+          const bannedTerms = [
+            'app.asar.' + 'unpacked',
+            'renameatx_' + 'np',
+            'create' + 'Require',
+            'ra' + 'il/',
+            'nat' + 'ive/',
+            'model-' + 'bridge',
+            'session-' + 'model',
+            'navigation-' + 'tickets',
+            'native-' + 'detail',
+            'panel/' + 'rail.js',
+            'panel/' + 'bridge-upgrade.js',
+            'panel/' + 'model-switcher.js',
+            'upgrade_' + 'watch'
+          ]
+
+          function walk(dir) {
+            for (const entry of readdirSync(dir)) {
+              const full = join(dir, entry)
+              const rel = relative(root, full).replaceAll('\\', '/')
+              const st = lstatSync(full)
+              assert.equal(st.isSymbolicLink(), false, 'symlink not allowed: ' + rel)
+              if (st.isDirectory()) { walk(full); continue }
+              if (rel === '.github/workflows/verify.yml') continue
+              if (!codeExts.has(extname(entry))) continue
+              const text = readFileSync(full, 'utf8')
+              for (const term of bannedTerms) {
+                assert.equal(text.includes(term), false, `banned term "${term}" found in ${rel}`)
+              }
+              for (const match of text.matchAll(/\/Applications\/Orca\.app[^\s"'`)]*/g)) {
+                assert.equal(match[0], '/Applications/Orca.app/Contents/Resources/bin/orca',
+                  `unexpected Orca.app path "${match[0]}" in ${rel}`)
+              }
+            }
+          }
+          walk(root)
+
+          // Docs check: local links exist and no live rail/restore.py invocation instructions
+          for (const doc of ['README.md', 'README.zh-CN.md']) {
+            const text = readFileSync(join(root, doc), 'utf8')
+            assert.equal(text.includes('python3 -IB ' + 'rail/' + 'restore.py'), false, 'stale command in ' + doc)
+            for (const [, target] of text.matchAll(/!?\[[^\]]*\]\(([^)]+)\)/g)) {
+              if (/^(?:https?:|mailto:|#)/i.test(target)) continue
+              const clean = target.split('#')[0]
+              assert.equal(existsSync(join(root, clean)), true, `broken doc link ${target} in ${doc}`)
+            }
+          }
+
+          // Import-time isolation check + activate/deactivate smoke test without external deps
+          let spawned = 0
+          const origSync = cp.execFileSync
+          const origAsync = cp.execFile
+          const origReadSync = fs.readFileSync
+          const homeOrca = process.env.HOME + '/Library/Application Support/orca'
+          cp.execFileSync = (...a) => { spawned++; return origSync(...a) }
+          cp.execFile = (...a) => { spawned++; return origAsync(...a) }
+          fs.readFileSync = (p, ...rest) => {
+            if (String(p).startsWith(homeOrca)) spawned++
+            return origReadSync(p, ...rest)
+          }
+          syncBuiltinESMExports()
+
+          const workerMod = await import(pathToFileURL(join(root, 'worker.mjs')).href)
+          assert.equal(spawned, 0, 'importing worker.mjs must not spawn subprocesses')
+
+          const commands = new Set(), panels = new Map(), events = new Set(), storage = new Map(), statusUpdates = []
+          workerMod.default({
+            storage: { get: async k => storage.get(k), set: async (k, v) => storage.set(k, v) },
+            host: { call: async (name, input) => {
+              if (name === 'statusBar.update') { statusUpdates.push(input); return }
+              return { workspaces: [] }
+            }},
+            commands: { register: n => commands.add(n) },
+            panels: { handle: (n, fn) => panels.set(n, fn), post() {} },
+            events: { on: n => events.add(n) }
+          }, {
+            collector: () => async () => ({
+              data: [{ host: { id: 'local', name: 'Synthetic' }, bots: [], items: [{
+                uid: 'u1', number: 1, version: 1, status: 'needs_you', lastActivityAt: Date.now(),
+                chat: { id: 'c1' }, owner: { name: 'Bot', botId: 'b1' }, title: 'Synthetic item', links: []
+              }], chats: [], times: new Map(), agents: [], trees: [], hiddenTrees: [],
+              projects: [], workers: [], spaces: [], hiddenSpaces: [] }],
+              problems: []
+            }),
+            readBotSidebar: async () => ({}),
+            cli: async () => { spawned++; return {} },
+            showBoard: async () => { spawned++ }
+          })
+
+          assert.deepEqual([...commands].sort(), ['showBoard'])
+          assert.deepEqual([...events].sort(), ['agent.status.changed', 'workspace.changed'])
+          assert.deepEqual([...panels.keys()].sort(), [
+            'copySession', 'detail', 'drawerWidth', 'illustration', 'image', 'jump', 'mark',
+            'openTaskFile', 'reply', 'sidebarWidth', 'snapshot', 'visibility', 'wide'
+          ])
+          const snap = await panels.get('snapshot')({ mode: 'group' }, { panel: { id: 'p', surface: 'panel' } })
+          assert.equal(snap.problems.length, 0)
+          assert.equal(snap.rows.length, 1)
+          assert.ok(statusUpdates.every(s => s.id === 'counts'))
+          await workerMod.deactivate()
+          assert.equal(spawned, 0, 'isolated worker lifecycle must not invoke real CLI')
+          console.log('ARCHIVE_COMPLIANCE_AND_WORKER_OK')
+          EOF
+
           version="v$(node -p 'require("./orca-plugin.json").version')"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "$version"; fi
           git archive --format=zip --prefix="mission-board-$version/" -o "../mission-board-$version.zip" HEAD

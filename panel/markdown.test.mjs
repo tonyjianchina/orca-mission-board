@@ -91,49 +91,24 @@ test('侧栏直接渲染 Markdown 时，段落和列表之间的 HTML 换行不�
 
 const {detailDocuments} = await import('./documents.js')
 
-test('原生 Markdown 优先，更新进展时卸载旧实例，迟到的错误不覆盖新内容',async()=>{
-  const host = renderMarkdown('旧的预览')
-  const callbacks = []
-  const released = []
-  const docs = detailDocuments((node,text,fail)=>{
-    callbacks.push(fail)
-    node.textContent = text
-    return ()=>released.push(text)
-  })
-  docs.show(host,'第一段')
-  assert.ok(host.querySelector('.chat-document'))
-  assert.equal(host.classList.contains('markdown'),false)
+test('更新进展时替换旧内容并清空已释放宿主，统一使用内置 Markdown-it 渲染',()=>{
+  const host = document.createElement('div')
+  const docs = detailDocuments()
+  docs.show(host,sample)
+  assert.equal(host.classList.contains('markdown'),true)
+  assert.equal(host.querySelectorAll('table').length,1)
+  assert.equal(host.querySelectorAll('li').length,3)
   docs.show(host,'第二段')
-  callbacks[0]()
-  await Promise.resolve()
-  assert.equal(host.textContent,'第二段')
-  assert.deepEqual(released,['第一段'])
+  assert.equal(host.textContent.trim(),'第二段')
+  docs.show(host,'')
+  assert.equal(host.childNodes.length,0)
+  docs.show(host,'第三段')
   docs.clear()
-  callbacks[1]()
-  await Promise.resolve()
-  assert.deepEqual(released,['第一段','第二段'])
+  assert.equal(host.childNodes.length,0)
   assert.equal(host.classList.contains('markdown'),false)
 })
 
-test('原生模块缺失、抛错或异步失败时，用 Markdown-it 渲染同一份原文',async()=>{
-  for (const render of [undefined,()=>{throw Error('render failed')},(_node,_text,fail)=>{
-    fail()
-    return ()=>{}
-  }]) {
-    const docs = detailDocuments(render)
-    const host = document.createElement('div')
-    docs.show(host,sample)
-    await Promise.resolve()
-    assert.equal(host.querySelectorAll('table').length,1)
-    assert.equal(host.querySelectorAll('li').length,3)
-    assert.equal(host.querySelector('.chat-document'),null)
-    docs.show(host,'')
-    assert.equal(host.childNodes.length,0)
-    docs.clear()
-  }
-})
-
-test('原生模块不可用时保留公式、Mermaid 与 HTML 源码，不执行代码块',()=>{
+test('内置 Markdown-it 保留公式、Mermaid 与 HTML 源码，不执行代码块',()=>{
   const host = document.createElement('div')
   const docs = detailDocuments()
   const formula = '$$\\frac{a}{b}$$'
@@ -147,54 +122,7 @@ test('原生模块不可用时保留公式、Mermaid 与 HTML 源码，不执行
   docs.clear()
 })
 
-test('GitHub 版保留数学、矢量图和工具栏，过滤脚本、内嵌资源与非网页链接',async()=>{
-  const {nativeFragment} = await import('./native-detail.js')
-  const fragment = nativeFragment(`<div class="native-chat-markdown">
-    <math><mi>x</mi></math><svg onload="run()"><path d="M1 1"/></svg>
-    <button aria-pressed="false">换行</button>
-    <style>body{display:none}</style><iframe></iframe><script>run()</script>
-    <img src="https://example.org/pixel"><a href="file:///tmp">file</a>
-    <a href="https://example.org">web</a></div>`)
-  assert.ok(fragment.querySelector('math mi'))
-  assert.ok(fragment.querySelector('svg path'))
-  assert.ok(fragment.querySelector('button[aria-pressed]'))
-  assert.equal(fragment.querySelector('style,iframe,script,img,[onload]'),null)
-  assert.deepEqual([...fragment.querySelectorAll('a[href]')].map(a=>a.textContent),['web'])
-  assert.throws(()=>nativeFragment('<div>unexpected</div>'))
-})
-
-test('异步原生结果不会覆盖新任务，等待和渲染失败时保留 Markdown-it',async()=>{
-  const {renderDocument} = await import('./native-detail.js')
-  const host = document.createElement('div')
-  const docs = detailDocuments(renderDocument)
-  let finish
-  globalThis.CSSStyleSheet = class { replaceSync() {} }
-  document.adoptedStyleSheets = []
-  window.orca = {plugin:{request:async (_,input)=>{
-    if (input.text===null) return 'p{}'
-    if (input.text==='旧') return new Promise(resolve=>{finish=resolve})
-    if (input.text==='**新**') return '<div class="native-chat-markdown">新结果</div>'
-    return null
-  }}}
-  const tick = ()=>new Promise(resolve=>setImmediate(resolve))
-  docs.show(host,'旧')
-  await tick()
-  docs.show(host,'**新**')
-  assert.equal(host.querySelector('strong').textContent,'新')
-  await tick()
-  finish('<div class="native-chat-markdown">旧结果</div>')
-  await tick()
-  assert.equal(host.textContent,'新结果')
-  docs.show(host,'- 保留列表')
-  await tick()
-  assert.ok(host.matches('.markdown'))
-  assert.equal(host.querySelector('li').textContent,'保留列表')
-  docs.clear()
-  delete window.orca
-  delete globalThis.CSSStyleSheet
-})
-
-test('任务描述中原生和兜底表格均随正文宽度换行，长键名不撑宽侧栏',t=>{
+test('任务描述中表格随正文宽度换行，长键名不撑宽侧栏',t=>{
   const style = document.createElement('style')
   style.textContent = readFileSync(new URL('./board.css',import.meta.url),'utf8')
   const drawer = document.createElement('aside')
@@ -206,46 +134,27 @@ test('任务描述中原生和兜底表格均随正文宽度换行，长键名�
   const host = drawer.querySelector('#description')
   const key = 'long_key_'.repeat(12)
   const source = '完成。\n\n**改动内容**\n\n|项|内容|\n|---|---|\n|key|`'+key+'`|'
-  const docs = detailDocuments(node=>{
-    node.innerHTML = `<div class="native-chat-markdown">
-      <p>完成。</p><p data-bold-line><strong>改动内容</strong></p>
-      <div><table><tbody><tr><td>key</td><td><code>${key}</code></td></tr></tbody></table></div>
-    </div>`
-  })
-  for (const renderer of [detailDocuments(),docs]) {
-    renderer.show(host,source)
-    const computed = selector=>window.getComputedStyle(host.querySelector(selector))
-    assert.equal(computed('table').width,'100%')
-    assert.equal(computed('td').overflowWrap,'anywhere')
-    assert.equal(computed('code').whiteSpace,'normal')
-    assert.equal(computed('code').overflowWrap,'anywhere')
-    assert.equal(computed('[data-bold-line]').fontSize,'1.07143em')
-    renderer.clear()
-  }
+  const renderer = detailDocuments()
+  renderer.show(host,source)
+  const computed = selector=>window.getComputedStyle(host.querySelector(selector))
+  assert.equal(computed('table').width,'100%')
+  assert.equal(computed('td').overflowWrap,'anywhere')
+  assert.equal(computed('code').whiteSpace,'normal')
+  assert.equal(computed('code').overflowWrap,'anywhere')
+  assert.equal(computed('[data-bold-line]').fontSize,'1.07143em')
+  renderer.clear()
 })
 
-test('任务文件仅在行内代码可打开，异步原生渲染后仍保留链接',async()=>{
+test('任务文件仅在行内代码可打开，代码块和网页链接中的路径不被替换',async()=>{
   const {linkTaskFiles} = await import('./documents.js')
-  const {renderDocument} = await import('./native-detail.js')
   const host = document.createElement('div')
   const file = '记录/年度报告.md'
   const label = '`'+file+'`'
   const ready = node=>linkTaskFiles(node,[file],()=>assert.fail('合成事件不能打开文件'))
-  window.orca = {plugin:{request:async (_,input)=>input.text===null ? 'p{}' :
-    '<div class="native-chat-markdown"><code>'+file+'</code><pre><code>'+file+'</code></pre></div>'}}
-  globalThis.CSSStyleSheet = class { replaceSync() {} }
-  const docs = detailDocuments(renderDocument)
+  const docs = detailDocuments()
   docs.show(host,label+' 和 `缺失.md` ['+label+'](https://example.org)\n\n```\n'+file+'\n```',ready)
-  function check() {
-    assert.equal(host.querySelectorAll('.task-file').length,1)
-    assert.equal(host.querySelector('.task-file').textContent,file)
-    host.querySelector('.task-file').click()
-  }
-  check()
-  await new Promise(resolve=>setImmediate(resolve))
-  assert.ok(host.querySelector('.native-chat-markdown'))
-  check()
+  assert.equal(host.querySelectorAll('.task-file').length,1)
+  assert.equal(host.querySelector('.task-file').textContent,file)
+  host.querySelector('.task-file').click()
   docs.clear()
-  delete window.orca
-  delete globalThis.CSSStyleSheet
 })

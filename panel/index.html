@@ -63,10 +63,9 @@
       <div class="drawer-top">
         <div class="bar">
           <span id="phase"></span><span id="stamp"></span>
-          <button id="jump" aria-describedby="jumpFeedback" hidden></button>
+          <button id="jump" hidden></button>
           <button id="close" aria-label="关闭详情" title="关闭详情（Esc）">×</button>
         </div>
-        <div id="jumpFeedback" role="status"></div>
         <div id="feedback" role="status"></div>
       </div>
       <div class="sheet">
@@ -81,7 +80,6 @@
         <div id="meta"></div>
         <div id="schedule"></div>
         <div id="askCard">
-          <div class="bot-native" id="nativeCard"></div>
           <div id="askAuthor" class="bar" hidden></div>
           <div id="context"></div>
           <div id="media"></div>
@@ -90,15 +88,6 @@
           <section id="compose" hidden>
             <div id="composeHead">
               <label for="reply" id="recipient">自由回复</label>
-              <button id="modelTrigger" aria-expanded="false" aria-haspopup="dialog" hidden></button>
-            </div>
-            <div id="modelOptions" hidden>
-              <div id="modelStatus" role="status"></div>
-              <div class="model-actions">
-                <button id="modelRefresh">刷新</button>
-                <button id="modelCancel" hidden>取消待切换</button>
-                <button id="modelApply" class="primary" hidden>确认切换</button>
-              </div>
             </div>
             <textarea id="reply" maxlength="2000" rows="2" placeholder="写下你的回复…" aria-describedby="notice"></textarea>
             <div class="bar"><span id="notice">Enter 发送，Shift + Enter 换行</span><button id="send" class="primary">回复</button></div>
@@ -120,21 +109,7 @@
       </div>
     </aside>
   </div>
-  <div class="bar" id="railOffer" hidden>
-    <span role="status" id="railNote"></span>
-    <button id="railConfirm" class="primary" aria-describedby="railNote"></button>
-    <button id="railOnce" aria-describedby="railNote"></button>
-    <button id="railRestore"></button>
-    <button id="railAuto" aria-describedby="railNote"></button>
-    <button id="railRevoke"></button>
-    <button id="railRecover"></button>
-    <button id="railRetry"></button>
-    <button id="railCancel"></button>
-    <button id="railClose"  aria-label="关闭提示">×</button>
-  </div>
   <footer>
-    <button id="railToggle" hidden aria-controls="railOffer">左侧入口</button>
-    <span role="status" id="railResult" hidden></span>
     <button id="quiet" hidden></button>
     <span id="keys"><kbd>⌘ K</kbd> 查找分组　<kbd>[</kbd><kbd>]</kbd> <span id="stepLabel">切换主机</span></span>
     <time id="updated"></time>

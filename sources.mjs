@@ -2,15 +2,17 @@ import {execFile,execFileSync} from 'node:child_process'
 import {requestSubject,specificTitle} from './card-text.mjs'
 
 const binary = '/Applications/Orca.app/Contents/Resources/bin/orca'
+let cachedLocalHost
 function localName() {
+  if (cachedLocalHost !== undefined) return cachedLocalHost
   try {
     const name = execFileSync('/bin/hostname',[],{encoding:'utf8',timeout:1000}).trim().replace(/\.local$/,'')
-    return name ? '本机 ' + name : '本机'
+    cachedLocalHost = name ? '本机 ' + name : '本机'
   } catch {
-    return '本机'
+    cachedLocalHost = '本机'
   }
+  return cachedLocalHost
 }
-const localHost = localName()
 export const day = 86400000
 export const boardDirectory = 'Library/Application Support/orca/mission-board/任务看板'
 
@@ -71,7 +73,10 @@ function required(response, field) {
 
 // Recent requests only supply context for anonymous Bot sessions.
 async function chatSubjects(query,bots,agents,items,workers) {
-  const botIds = new Map(bots.map(bot=>[bot.name,bot.id]))
+  const botIds = new Map()
+  for (const bot of bots) {
+    botIds.set(bot.name, botIds.has(bot.name) ? null : bot.id)
+  }
   const linked = new Set(items.filter(i=>i.status!=='done').map(i=>i.chat?.id))
   // Only a recent done item replaces its session card. Older summaries are
   // not shown in the board and must not hide the session's chat metadata.
@@ -162,9 +167,11 @@ export function expandDetail(detail, full) {
   return detail.slice(0,-preview.length)+full
 }
 
-export function collector(orca, run = cli) {
+export function collector(orca, run = cli, {hostName} = {}) {
   const cache = new Map()
   const enqueue = pool(3)
+  let resolvedLocalHost = hostName
+  const getLocalHost = () => (resolvedLocalHost ??= localName())
   return async function collect({quick=false,reloadDirectory=false}={}) {
     // A routine foreground tick needs live agent states, not a fan-out to
     // every Bot. Events, manual refresh and post-reply reads bypass this TTL.
@@ -192,11 +199,11 @@ export function collector(orca, run = cli) {
     ])
     const hosts = await Promise.all(machines.filter(m => ['local','environment'].includes(m.kind))
       .map(async m => {
-        const fallback = m.id === 'local' ? localHost : m.name
         if (m.id === 'local') {
           const name = typeof m.machineName === 'string' ? m.machineName.trim() : ''
-          return {id:m.id, name:name || fallback}
+          return {id:m.id, name:name || getLocalHost()}
         }
+        const fallback = m.name
         const name = await read(m.id+'/name','主机名称',async ()=>{
           try {
             const status = await run(m.id, ['host','name'])
@@ -207,7 +214,7 @@ export function collector(orca, run = cli) {
         },taskTTL)
         return {id:m.id, name:name || fallback}
       }))
-    if (!hosts.some(h => h.id === 'local')) hosts.unshift({id:'local', name:localHost})
+    if (!hosts.some(h => h.id === 'local')) hosts.unshift({id:'local', name:getLocalHost()})
 
     const data = await Promise.all(hosts.map(async host => {
       const id = host.id

@@ -6,7 +6,6 @@ const media = $('media')
 const viewer = $('viewer')
 const stage = $('imageStage')
 const full = $('fullImage')
-let nativeView
 let current
 let controller
 
@@ -30,30 +29,7 @@ function show(image) {
   if (!viewer.open) viewer.showModal()
 }
 
-export function previewImages(images,index,select) {
-  const image = images[index]
-  const before = images.findLastIndex((img,i)=>i<index && img.src)
-  const after = images.findIndex((img,i)=>i>index && img.src)
-  if (!image?.src) return
-  if (nativeView?.image!==image) {
-    full.src = image.src
-    full.alt = image.name
-    $('imageName').textContent = image.name
-    zoom(false)
-  }
-  nativeView = {select,before,after,image}
-  $('imageCount').textContent = (index+1)+' / '+images.length
-  $('previousImage').disabled = before<0
-  $('nextImage').disabled = after<0
-  if (!viewer.open) viewer.showModal()
-}
-
 function step(offset) {
-  if (nativeView) {
-    const next = offset<0 ? nativeView.before : nativeView.after
-    if (next>=0) nativeView.select(next)
-    return
-  }
   const loaded = [...media.querySelectorAll('img')].filter(img=>img.naturalWidth)
   const next = loaded[loaded.indexOf(current)+offset]
   if (next) show(next)
@@ -76,15 +52,12 @@ viewer.onclick = event=>{
 }
 viewer.onclose = ()=>{
   if (viewer.open) return
-  nativeView?.select(null)
-  nativeView = null
   current = null
   full.removeAttribute('src')
 }
 
 export function clearImages() {
   controller?.abort()
-  nativeView = null
   if (viewer.open) viewer.close()
   media.replaceChildren()
 }
@@ -113,7 +86,7 @@ async function fillTile(tile,src) {
   }
 }
 
-export async function displayImages(row,detail,api,render) {
+export async function displayImages(row,detail,api) {
   if (!detail.images && !detail.hasHistory) return
   if (row.host!=='local') {
     media.append(el('p','guide',t('配对主机上的图片请在原会话查看')))
@@ -126,15 +99,14 @@ export async function displayImages(row,detail,api,render) {
   try {
     const source = detail.images || await request('illustration')
     if (!source || signal.aborted) return
-    const card = render?.(source)
-    if (!card && detail.hasHistory) {
+    if (detail.hasHistory) {
       const time = new Date(source.at).toLocaleString('zh-CN',{dateStyle:'short',timeStyle:'short'})
       media.append(el('h3','guide',t('最近图文 · ')+time))
       if (source.caption) media.append(linkedText(el('div','caption'),source.caption))
     }
     const grid = el('div','gallery')
-    if (!card) media.append(grid)
-    const tiles = card ? [] : source.names.map((name,index)=>{
+    media.append(grid)
+    const tiles = source.names.map((name,index)=>{
       const image = el('img','')
       image.alt = name
       const tile = button('thumbnail','',()=>show(image))
@@ -153,12 +125,10 @@ export async function displayImages(row,detail,api,render) {
         try {
           const src = await loadImage(request,source,index)
           if (signal.aborted) return
-          if (card) card.image(index,src)
-          else await fillTile(tile,src)
+          await fillTile(tile,src)
         } catch {
           if (signal.aborted) return
-          if (card) card.image(index,null)
-          else tile.replaceWith(el('span','missing',t('图片不可用')))
+          tile.replaceWith(el('span','missing',t('图片不可用')))
         }
       }
     }

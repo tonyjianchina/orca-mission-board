@@ -94,13 +94,6 @@ function nextStart(item,times,now) {
   return {at:start,due:start!==null && start<=now}
 }
 
-function nativeTurn(host, agent, session) {
-  if (host.id!=='local' || agent.kind!=='chat' || !session ||
-      agent.hostId && agent.hostId!=='local' ||
-      !agent.paneKey?.startsWith('structured-agent-session-'+session+':')) return
-  return {key:agent.paneKey, at:agent.updatedAt}
-}
-
 function resultHash(agent) {
   const text = agent.lastAssistantMessage?.trim()
   return text ? createHash('sha256').update(text).digest('hex') : undefined
@@ -111,7 +104,11 @@ function hostRows(source, now, retained, rounds) {
   const {rows,byId,indexed} = workspaceIndex(source,now)
   const result = []
   const used = new Set()
-  const botIds = new Map(bots.map(b=>[b.name,b.id]))
+  const botNames = new Set(bots.map(b=>b.name))
+  const uniqueBotIdByName = new Map()
+  for (const b of bots) {
+    uniqueBotIdByName.set(b.name, uniqueBotIdByName.has(b.name) ? null : b.id)
+  }
   const chats = new Map((source.chats || []).map(c=>[c.id,c]))
   const endpoints = new Map(workers.filter(w=>w.endpoint?.startsWith('structured:'))
     .map(w=>[w.dispatch,sid(w.endpoint)]))
@@ -127,7 +124,7 @@ function hostRows(source, now, retained, rounds) {
     const jump = {kind:'chat',bot,session}
     const agent = uniqueAgents.get(session)
     if (agent?.kind==='chat' && sid(agent.orcaSessionId)===session && bot &&
-        botIds.get(agent.workspace)===bot && agent.worktreeId?.startsWith('folder:')) {
+        uniqueBotIdByName.get(agent.workspace)===bot && agent.worktreeId?.startsWith('folder:')) {
       jump.id = agent.worktreeId
     }
     return jump
@@ -177,21 +174,19 @@ function hostRows(source, now, retained, rounds) {
     if (space) used.add(space)
     const session = sid(a.orcaSessionId)
     const parent = linked.get(session)
-    const isBot = botIds.has(a.workspace) && a.worktreeId?.startsWith('folder:')
+    const isBot = botNames.has(a.workspace) && a.worktreeId?.startsWith('folder:')
     const owner = isBot ? a.workspace : a.repo || space?.project || a.workspace || a.agent
     const chat = isBot && chats.get(session)
-    const text = agentText(a,owner,chat?.botId===botIds.get(a.workspace) ? chat : null)
+    const resolvedBotId = isBot ? (chat?.botId || uniqueBotIdByName.get(a.workspace) || null) : null
+    const text = agentText(a,owner,chat && chat.botId===resolvedBotId ? chat : null)
     let jump = isBot && session && a.kind === 'chat'
-      ? {kind:'chat',bot:botIds.get(a.workspace),session,id:a.worktreeId}
+      ? (resolvedBotId ? {kind:'chat',bot:resolvedBotId,session,id:a.worktreeId} : {kind:'session',session})
       : space?.jump || (a.worktreeId
         ? (a.worktreeId.startsWith('folder:') ? {kind:'workspace',id:a.worktreeId} : {kind:'worktree',id:a.worktreeId})
         : null)
-    // The renderer indexes remote tabs by the runtime's worktree ID. The
-    // SDK may have replaced it with an identity selector in the directory.
     if (!isBot && a.kind==='chat' && session && a.worktreeId) {
       jump = {kind:'session',id:a.worktreeId,session}
     }
-    const native = lane==='done' ? nativeTurn(host,a,session) : undefined
     // A Bot chat may host unrelated items. Only move the card if we saw this
     // exact item and chat finish together before the chat became active.
     const ownChat = parent?.lane==='done' && session && session===parent.session && a.kind==='chat'
@@ -205,7 +200,6 @@ function hostRows(source, now, retained, rounds) {
     }
     if (parent && (parent.lane !== 'done' || lane === 'done')) {
       if (ownChat) {
-        parent.native = native
         parent.completedChat = chatKey(session)
         parent.resultHash = resultHash(a)
         // A follow-up can finish after the Bot closed the original item.
@@ -233,15 +227,15 @@ function hostRows(source, now, retained, rounds) {
       continue
     }
     result.push({
-      id:host.id + '/agent/' + key, host:host.id, lane, at:a.updatedAt, native, ...text,
-      owner, source:isBot ? 'bot':'project', botId:isBot ? botIds.get(a.workspace) : null,
+      id:host.id + '/agent/' + key, host:host.id, lane, at:a.updatedAt, ...text,
+      owner, source:isBot ? 'bot':'project', botId:resolvedBotId,
       session, jump, canReply:Boolean(session && a.kind === 'chat'),
       hint:lane === 'needs' ? '待确认' : a.agent, workspace:a.workspace,
       agent:a.agent, detail:a.lastAssistantMessage || '',resultHash:lane==='done'?resultHash(a):undefined
     })
   }
   for (const space of rows) {
-    if (used.has(space) || (space.id.startsWith('folder:') && botIds.has(space.name))) continue
+    if (used.has(space) || (space.id.startsWith('folder:') && botNames.has(space.name))) continue
     const {state,lastActivityAt:at} = space.status || {}
     let lane = ({working:'running',permission:'needs',done:'done'})[state] || 'quiet'
     if (lane === 'done' && !recent(at,now)) lane = 'quiet'
@@ -263,20 +257,19 @@ function compareRows(a,b) {
 }
 
 function archivedJump(old, feed) {
-  // The original host can resolve a closed session without a workspace hint.
+  // Only extract a chat session from an explicit `<host>/agent/<uuid>` key.
+  // Never infer a Bot ID by matching display names across deleted/recreated bots.
   const prefix = old.host+'/agent/'
   if (['project','bot'].includes(old.source) && old.id.startsWith(prefix)) {
     const session = old.id.slice(prefix.length)
     if (/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(session)) {
-      if (old.source==='bot') {
-        const owners = feed?.bots.filter(bot=>bot.name===old.owner) || []
-        if (owners.length===1 && owners[0].id) return {kind:'chat',bot:owners[0].id,session}
+      if (old.source==='bot' && old.botId && feed?.bots.some(bot=>bot.id===old.botId)) {
+        return {kind:'chat',bot:old.botId,session}
       }
       return {kind:'session',session}
     }
   }
-  if (old.jump) return old.jump
-  if (!feed) return null
+  if (!feed || old.source!=='project') return null
   const owner = old.owner || ''
   const candidates = feed.workspaces
     .filter(space=>space.jump)
@@ -285,7 +278,9 @@ function archivedJump(old, feed) {
       (space.project===owner ? 1 : 0) +
       (space.status?.lastActivityAt===old.at ? 2 : 0)}))
     .sort((a,b)=>b.score-a.score)
-  return candidates[0]?.score > 0 ? {...candidates[0].space.jump} : null
+  if (!candidates.length || candidates[0].score<=0) return null
+  if (candidates.length>1 && candidates[0].score===candidates[1].score) return null
+  return {...candidates[0].space.jump}
 }
 
 function chatKey(session) {
@@ -301,8 +296,7 @@ export function build({data,problems}, now = Date.now(), retained = {}, rounds =
   for (const old of Object.values(retained)) {
     if (old.lane==='done' && !ids.has(old.id) && hosts.some(h=>h.id===old.host)) {
       const feed = feedFor(old.host)
-      const candidates = old.source==='bot' && !old.botId ? feed.bots.filter(b=>b.name===old.owner) : []
-      const botId = old.botId || (candidates.length===1 ? candidates[0].id : null)
+      const botId = old.source==='bot' && old.botId && feed?.bots.some(b=>b.id===old.botId) ? old.botId : null
       rows.push({...old, botId, archived:true, jump:archivedJump(old,feed)})
     }
   }

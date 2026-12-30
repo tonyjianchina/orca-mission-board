@@ -1,6 +1,14 @@
+# v1.8.0
+
+- Community catalog release: removed the optional `/Applications/Orca.app` renderer patching subsystem (`rail/`, `upgrade_watch.py`, activity bar button, cross-window exact navigation, native model picker, and bidirectional native read sync) along with the `syncRead` / `navigatePaired` commands and `bot-replies` / `navigation` / `board-bridge` status bar items.
+- Removed all `app.asar.unpacked` internal module and renderer asset loads (`attachments.mjs` now uses a standalone validated comment parser; `native/` and `panel/native-detail.js` are removed and detail prose uses bundled `markdown-it` and `DOMPurify`).
+- Documented the four local read-only reads (`orca-profile-index.json`, `profiles/<activeProfileId>/profile-state.db`, `Local Storage/leveldb`, `agent-session-attachments`) in `README.md` and `README.zh-CN.md` with a commitment to migrate once official Orca Host APIs cover them.
+- Tightened `showBoard` installation key verification, preserved `/clear` session-alias locking and per-question receipt objects, removed name-based fallback inference for ambiguous or archived Bots, and refreshed storefront visuals.
+- **Upgrade note**: updating to `1.8.0` does not automatically revert renderer changes made by `<=1.7.x`. Revert using the prior version's restore flow before upgrading, or reinstall an unmodified official `Orca.app` if previous modifications remain.
+
 # v1.7.3
 
-- 更新看板后，同一 Orca 构建中已验证兼容的旧窗口可自动恢复跳转。重连期间首次点击「原会话」会等待当前窗口响应。
+- 更新看板后，同一 Orca 构建中已验证兼容的旧窗口可自动恢复跳转。重连期间首次点击「原会话」会等待当前窗口响应。*(Historical v1.7.3 note; exact navigation bridge removed in v1.8.0.)*
 - 跳转超时或窗口未响应时，按钮下方会提示按 ⌘R 重新加载当前 Orca 窗口。任务更新和草稿提示仍可见。
 - Compatible windows on the same Orca build reconnect after a board update. The first click waits for the originating window to respond.
 - If navigation times out or the window stops responding, a hint below the button explains how to reload with ⌘R. Task and draft notices stay visible.
@@ -54,7 +62,7 @@
 - Keep basic navigation and chat link copying available without extra permissions. Check exact navigation per window and report remote confirmation separately.
 - Discover renderer bindings and verify both module graphs on an isolated signed copy. Require four release checks for each Electron and generator pair.
 - Separate a single installation from opt-in automatic recovery. Preserve revocation across restarts and keep a read-only backup for each transaction.
-- Add bilingual diagnostics and offline recovery. Changing the renderer breaks strict signature verification. Run `python3 -IB rail/restore.py revoke-revert` from the plugin directory before uninstalling.
+- Add bilingual diagnostics and offline recovery. Changing the renderer breaks strict signature verification. Run `python3 -IB rail/restore.py revoke-revert` from the plugin directory before uninstalling. *(Historical v1.6.0 instruction only; `rail/` was removed in v1.8.0.)*
 - Retire the legacy startup writer. Keep native reads optional on 1.4.324 and use the built-in Markdown renderer when local resources are unavailable.
 
 # v1.5.2

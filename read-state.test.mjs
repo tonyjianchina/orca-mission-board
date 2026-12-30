@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {build, summary} from './model.mjs'
-import {completionState,readBridge,sameCompletion} from './read-state.mjs'
+import {completionState,sameCompletion} from './read-state.mjs'
 import {checkRevision,replyHandler} from './actions.mjs'
 import {initial,select} from './panel/filter.js'
 import {day} from './sources.mjs'
@@ -141,26 +141,46 @@ test('已完成 Bot 主会话重跑、待确认只保留一张活动卡，再完
   }
 })
 
-test('原生历史未读可恢复，显式已读重启后不反弹，start 前进判新、迟到回执不跨轮',()=>{
-  const board=build(feed([agent('a')]),now)
+test('跨版本兼容 1.7.2 持久化 completion-v2 结构：数值时间戳与 UUID 轮次、旧 floor/start/confirmed、无 id 过渡态及跨天归档',()=>{
+  const board=build(feed([{...agent('a'),lastAssistantMessage:'旧完成结果'}]),now)
   const [row]=board.rows
   const {id}=row
-  const mark=(state,read,start)=>completionState(board,state,[{row,read,start}])
-  const legacy=completionState(board,{...empty,seen:{[id]:now}})
-  assert.ok(mark(legacy,false,10).inbox[id])
-  const local=JSON.parse(JSON.stringify(mark(legacy,true)))
-  const bound=mark(local,false,10)
-  assert.equal(bound.seen[id],now)
-  assert.equal(mark(bound,false,10).seen[id],now)
-  const next=mark(bound,false,20)
-  assert.notEqual(next.rounds[id].id,bound.rounds[id].id)
-  assert.ok(mark(next,true,10).inbox[id])
-  const bridge=readBridge()
-  const turn=[[row.native.key,now,10,true]]
-  const old={...row,roundId:bound.rounds[id].id}
-  bridge.accept([old],turn,now)
-  bridge.request([old],now)
-  assert.deepEqual(bridge.accept([{...row,roundId:next.rounds[id].id}],turn,now+1).acknowledge,[])
+  // 1.7.2 持久化结构：旧已读时间戳轮次（含残留 floor/start/confirmed）、跨天未读摘要、无 id 过渡态
+  const legacyTimestampRound = {id:now,at:now,floor:10,start:10,confirmed:true,hash:row.resultHash}
+  const archivedId = 'local/agent/archived-1'
+  const v172State = {
+    since:now-2*day,
+    seen:{[id]:now},
+    inbox:{[archivedId]:{id:archivedId,host:'local',lane:'done',at:now-2*day,title:'跨天未读',source:'project',owner:'看板',note:'摘要',number:null}},
+    rounds:{
+      [id]:legacyTimestampRound,
+      [archivedId]:{id:'uuid-archived-1',at:now-2*day,floor:0},
+      'local/agent/in-flight':{at:now-1000,floor:5}
+    }
+  }
+  const loaded = completionState(board,JSON.parse(JSON.stringify(v172State)))
+  // 保留原数值时间戳轮次 id 类型与已读状态
+  assert.strictEqual(loaded.rounds[id].id,now)
+  assert.equal(loaded.rounds[id].floor,10)
+  assert.equal(loaded.rounds[id].start,10)
+  assert.equal(loaded.rounds[id].confirmed,true)
+  assert.equal(loaded.seen[id],now)
+  // 离线归档未读保留在 inbox
+  assert.equal(loaded.inbox[archivedId].title,'跨天未读')
+  // 同时间不同结果摘要触发新轮次（UUID）并重新标为未读
+  const newResultBoard = build(feed([{...agent('a'),lastAssistantMessage:'全新完成结果'}]),now)
+  const updated = completionState(newResultBoard,loaded)
+  assert.notEqual(updated.rounds[id].id,now)
+  assert.equal(typeof updated.rounds[id].id,'string')
+  assert.ok(updated.inbox[id])
+  // 本地标读后重启重新加载仍保持已读与 confirmed
+  const marked = completionState(newResultBoard,updated,[{row:newResultBoard.rows[0],read:true}])
+  assert.equal(marked.seen[id],now)
+  assert.equal(marked.rounds[id].confirmed,true)
+  const restarted = completionState(newResultBoard,JSON.parse(JSON.stringify(marked)))
+  assert.equal(restarted.seen[id],now)
+  assert.equal(restarted.inbox[id],undefined)
+  assert.equal(restarted.rounds[id].id,marked.rounds[id].id)
 })
 
 test('无正文的工作区需观测到新一轮活动，同名配对主机阅读状态独立',()=>{
@@ -178,31 +198,12 @@ test('无正文的工作区需观测到新一轮活动，同名配对主机阅�
   assert.ok(completionState(create('done',now+3),working).inbox[row.id])
 })
 
-test('旧回执、同名远端会话和同工作区兄弟会话不能代替本机本轮结果',()=>{
-  const input = feed([agent('a'),agent('b')])
-  input.data.push({...input.data[0],host:{id:'other',name:'配对'}})
-  const {rows} = build(input,now)
-  const local = rows.filter(r=>r.native)
-  assert.equal(local.length,2)
-  const [a,b] = local
-  const bridge = readBridge()
-  const current = [a.native.key,now,now-1,true]
-  const peer = [b.native.key,now,now-1,true]
-  assert.deepEqual(bridge.accept(rows,[[a.native.key,now-1,now-2,false]]).changes,[])
-  bridge.accept(rows,[current,peer],now)
-  bridge.request([a],now)
-  assert.deepEqual(bridge.accept(rows,[current,peer],now+1).acknowledge,[a.native.key])
-  assert.deepEqual(bridge.accept(rows,[[a.native.key,now,now,true]],now+2).acknowledge,[])
-  bridge.request([a],now+3)
-  assert.deepEqual(bridge.accept(rows,[current],now+40000).acknowledge,[])
-})
-
-test('同一个 Bot 的多条完成事项只关联当前会话的最新一条',()=>{
+test('同一个 Bot 的多条完成事项不带 native 桥接字段，均计入完成列',()=>{
   const items = ['first','last'].map((uid,i)=>({
     uid,number:i+1,status:'done',owner:{name:'大管家',botId:'bot'},chat:{id:'a'},
     closedAt:now-10+i,title:'完成事项 '+uid
   }))
   const board = build(feed([agent('a')],items),now)
-  assert.deepEqual(board.rows.filter(r=>r.native).map(r=>r.uid),['last'])
+  assert.equal(board.rows.every(r=>!('native' in r)),true)
   assert.equal(board.counts.done,2)
 })

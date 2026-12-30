@@ -1,19 +1,45 @@
 import {execFileSync} from 'node:child_process'
-import {linkTarget,sessionLink} from './panel/session-link.js'
 import {createHash} from 'node:crypto'
-import {constants} from 'node:fs'
+import {constants,lstatSync,readFileSync,realpathSync} from 'node:fs'
 import {copyFile,lstat,mkdir,realpath} from 'node:fs/promises'
 import {homedir} from 'node:os'
-import {join} from 'node:path'
+import {basename,dirname,join} from 'node:path'
+import {fileURLToPath} from 'node:url'
 import {questionDetails} from './model.mjs'
 import {unansweredChoices} from './panel/filter.js'
+import {linkTarget,sessionLink} from './panel/session-link.js'
 import {boardDirectory,cli} from './sources.mjs'
-import {pluginKey} from './rail/lifecycle.mjs'
+
+const defaultPlugins = () => join(homedir(),'Library/Application Support/orca/plugins')
+const moduleRoot = import.meta.url.startsWith('file:') ? dirname(fileURLToPath(import.meta.url)) : null
+
+export function installationKey(root, directory = defaultPlugins()) {
+  if (!root) return null
+  try {
+    if (realpathSync(root)!==root) return null
+    const parent = dirname(root)
+    const key = basename(parent)
+    const hash = basename(root)
+    if (dirname(parent)!==directory || !/^[\w-]+\.mission-board$/.test(key) ||
+        !/^[0-9a-f]{64}$/.test(hash)) return null
+    const manifestPath = join(root,'orca-plugin.json')
+    const workerPath = join(root,'worker.mjs')
+    const currentPath = join(parent,'current')
+    if (!lstatSync(manifestPath).isFile() || realpathSync(manifestPath)!==manifestPath) return null
+    if (!lstatSync(workerPath).isFile() || realpathSync(workerPath)!==workerPath) return null
+    if (!lstatSync(currentPath).isFile() || realpathSync(currentPath)!==currentPath) return null
+    const manifest = JSON.parse(readFileSync(manifestPath,'utf8'))
+    if (manifest.id==='mission-board' && manifest.main==='worker.mjs' &&
+        readFileSync(currentPath,'utf8').trim()===hash) return key
+  } catch { /* Uninstalled or replaced while running. */ }
+  return null
+}
 
 // Orca registers the editor file's parent as a workspace. Keep it independent
 // of the plugin's changing installation hash and of the user's current project.
-export async function showBoard(run = cli, key = pluginKey, directory = join(homedir(),boardDirectory)) {
-  if (!key) throw new Error('无法定位已安装的任务看板')
+export async function showBoard(run = cli, key = undefined, directory = join(homedir(),boardDirectory)) {
+  const resolvedKey = key === undefined ? installationKey(moduleRoot) : key
+  if (!resolvedKey) throw new Error('无法定位已安装的任务看板')
   await mkdir(directory,{recursive:true,mode:0o700})
   if (await realpath(directory)!==directory) throw new Error('看板目录指向其他位置')
   const file = join(directory,'任务看板.orcaboard')
@@ -23,7 +49,7 @@ export async function showBoard(run = cli, key = pluginKey, directory = join(hom
     if (error.code!=='EEXIST') throw error
     if (!(await lstat(file)).isFile()) throw new Error('看板文件无效')
   }
-  const result = await run('local',['plugin','open',key,'--editor',file])
+  const result = await run('local',['plugin','open',resolvedKey,'--editor',file])
   try {
     const {repo} = await run('local',['repo','show','--repo','path:'+directory])
     if (repo.path===directory && repo.kind==='folder' && repo.id && !repo.hiddenAt) {
@@ -45,10 +71,7 @@ export function copySessionLink(board,link,write=execFileSync) {
   return true
 }
 
-export {pairedNavigation} from './navigation-tickets.mjs'
-
-// Without the optional renderer bridge, open the Bot chat via Orca CLI
-// or the owning workspace. Never guess a tab from its title.
+// Open the Bot chat via Orca CLI or the owning workspace. Never guess a tab from its title.
 export function standardTarget(dest) {
   if (dest?.kind==='chat') return {...dest,id:undefined}
   if (dest?.kind==='session' || dest?.kind==='remote') {
@@ -58,19 +81,14 @@ export function standardTarget(dest) {
   return dest
 }
 
-export function resolveNavigationTarget(task,child,bridgeUsable) {
-  const dest=child==null ? task.jump : task.children?.[child]?.jump
-  return bridgeUsable ? dest : standardTarget(dest)
+export function resolveNavigationTarget(task,child) {
+  const dest = child==null ? task.jump : task.children?.[child]?.jump
+  return standardTarget(dest)
 }
 
-export async function navigate(orca, task, child, run = cli, openPaired) {
-  const dest = resolveNavigationTarget(task,child,!!openPaired)
+export async function navigate(orca, task, child, run = cli) {
+  const dest = resolveNavigationTarget(task,child)
   if (!dest) throw new Error('没有可用的跳转目标')
-  if (dest.kind==='session' || (dest.kind==='chat' && dest.id)) return openPaired(task.host,dest)
-  if (openPaired && task.host!=='local' && (['worktree','remote'].includes(dest.kind) ||
-      (dest.kind==='workspace' && dest.id.startsWith('folder:')))) {
-    return openPaired(task.host,dest)
-  }
   if (dest.kind==='workspace' && task.host!=='local' && dest.id.startsWith('folder:')) {
     await run(task.host,['worktree','activate','--worktree','id:'+dest.id])
     return '已向配对主机请求打开工作区'
@@ -163,8 +181,7 @@ export async function checkDestination(task,handle,run=cli) {
 }
 
 // agent show returns the durable CLI id even after /clear. Its single chat
-// place identifies the live session. The renderer verifies the entire pane key
-// with Orca's decoder before using this id for any model operation.
+// place identifies the live session alias so concurrent replies lock both ids.
 export function sessionTarget(task,place) {
   if (place?.kind!=='chat' || place.orcaSessionId!==task.session ||
       (place.hostId && !['local',task.host,'runtime:'+task.host].includes(place.hostId))) return null
@@ -180,7 +197,7 @@ export function conversationLock() {
     function reserve(session) {
       const key=JSON.stringify([task.host,session])
       if (held.has(key)) return
-      if (pending.has(key)) throw Error('当前会话正在发送或切换模型，请稍后重试')
+      if (pending.has(key)) throw Error('当前会话正在发送，请稍后重试')
       pending.add(key)
       held.add(key)
     }
@@ -195,7 +212,7 @@ export function conversationLock() {
   }
 }
 
-export function replyHandler(run=cli,storage=new Map(),lock=conversationLock(),verify) {
+export function replyHandler(run=cli,storage=new Map(),lock=conversationLock()) {
   // Follow-ups belong to one completion, independently of prior question receipts.
   function storageKey(task) {
     const turn = task.lane==='done' ? ['done',task.roundId ?? task.at] : task.question?.event || task.at
@@ -206,7 +223,7 @@ export function replyHandler(run=cli,storage=new Map(),lock=conversationLock(),v
   async function receipts(task) {
     return await storage.get(storageKey(task)) || {}
   }
-  async function reply(task,input,panel) {
+  async function reply(task,input) {
     const {keys,message} = answerFor(task,input)
     return lock(task,async reserve=>{
       const prior = await receipts(task)
@@ -215,9 +232,8 @@ export function replyHandler(run=cli,storage=new Map(),lock=conversationLock(),v
         throw new Error('请选完所有待答项后一起提交')
       }
       const handle = 'orca_session_id:'+task.session
-      const target=reserve(await checkDestination(task,handle,run))
-      if (verify) await verify(task,input,panel,target)
-      // All answers in one message share a single reservation and receipt.
+      reserve(await checkDestination(task,handle,run))
+      // All answers in one message share a single reservation and receipt object.
       const id = storageKey(task)
       function save(status) {
         const record = {...prior}
@@ -228,7 +244,7 @@ export function replyHandler(run=cli,storage=new Map(),lock=conversationLock(),v
       try {
         const result = await run(task.host,['agent','send',handle,message])
         if (result?.status!=='accepted' || result.receipt?.orcaSessionId!==task.session ||
-            !result.receipt.requestId || (input.modelRevision && result.receipt.chat?.sessionId!==target?.sessionId))
+            !result.receipt.requestId)
           throw new Error('invalid_receipt')
         await save('accepted')
         const received = keys.length>1 ? '原会话已接收 '+keys.length+' 项答复' : '原会话已接收'

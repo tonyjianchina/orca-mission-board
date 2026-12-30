@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "mission-board",
   "name": "Mission Board · 任务看板",
-  "version": "1.7.3",
+  "version": "1.8.0",
   "description": "Track agents, reply to bots and read results across paired Macs. 跨主机查看任务、回复 Bot、阅读完成结果。",
   "engines": {
     "orca": ">=1.4.323"
@@ -39,14 +39,6 @@
       {
         "id": "showBoard",
         "title": "Open Mission Board · 打开跨主机任务看板"
-      },
-      {
-        "id": "syncRead",
-        "title": "Sync read status · 同步看板已读状态"
-      },
-      {
-        "id": "navigatePaired",
-        "title": "Navigate to a paired task · 同步看板配对任务跳转"
       }
     ],
     "statusBarItems": [
@@ -57,15 +49,6 @@
         "tooltip": "Mission Board · 任务看板",
         "alignment": "left",
         "command": "showBoard"
-      },
-      {
-        "id": "bot-replies"
-      },
-      {
-        "id": "navigation"
-      },
-      {
-        "id": "board-bridge"
       }
     ]
   },

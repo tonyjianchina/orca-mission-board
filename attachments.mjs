@@ -1,7 +1,6 @@
 import {constants} from 'node:fs'
 import {open,realpath} from 'node:fs/promises'
 import {homedir} from 'node:os'
-import {createRequire} from 'node:module'
 import {join,relative} from 'node:path'
 import {cli} from './sources.mjs'
 
@@ -10,30 +9,35 @@ const committed = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\/[^/]+$/i
 // Multiples of three can be joined as base64 below the 1 MiB panel reply limit.
 const chunkSize = 720 * 1024
 
-// Active questions are already shaped by Orca's CLI. Older events carry the
-// underlying comment instead. Use the same readers when the app ships them.
-function commentReaders() {
-  const require = createRequire('/Applications/Orca.app/Contents/Resources/app.asar.unpacked/out/shared/bots/items/bot-items.js')
-  try {
-    const {botItemCommentImages} = require('./bot-items.js')
-    const {botItemQuestionShape} = require('./bot-item-ask.js')
-    if (typeof botItemCommentImages==='function' && typeof botItemQuestionShape==='function') {
-      return data=>({images:botItemCommentImages(data),caption:botItemQuestionShape(data).body})
-    }
-  } catch {
-    // An app update may move these internal modules. Keep the CLI fallback.
-  }
-  return data=>({images:data.images,caption:data.ask ? data.ask.context : data.text})
+// Standalone comment image and caption reader (no internal Orca bundle loads).
+export function readComment(data) {
+  const images = Array.isArray(data?.images)
+    ? data.images.flatMap(image =>
+        typeof image === 'object' && image !== null &&
+        typeof image.path === 'string' &&
+        typeof image.name === 'string' &&
+        Number.isSafeInteger(image.bytes) && image.bytes > 0
+          ? [{path:image.path,name:image.name,bytes:image.bytes}]
+          : [])
+    : []
+  const caption = data?.ask && typeof data.ask === 'object'
+    ? (typeof data.ask.context === 'string' ? data.ask.context : '')
+    : (typeof data?.text === 'string' ? data.text : '')
+  return {images,caption}
 }
-const readComment = commentReaders()
 
 export async function latestIllustration(row,run=cli) {
   if (row.host!=='local' || !row.uid || row.question?.event) return null
   const {item,events} = await run(row.host,['bot','item','show',String(row.number)])
   if (item.uid!==row.uid || item.version!==row.version || item.question) return null
-  const update = events.findLast(e=>e.kind==='commented' && e.data?.images?.length)
-  if (!update) return null
-  return {event:update.id,at:update.at,actor:update.actor,...readComment(update.data)}
+  if (!Array.isArray(events)) return null
+  for (let i = events.length - 1; i >= 0; i--) {
+    const update = events[i]
+    if (update?.kind!=='commented') continue
+    const parsed = readComment(update.data)
+    if (parsed.images.length) return {event:update.id,at:update.at,actor:update.actor,...parsed}
+  }
+  return null
 }
 
 // Only resolve an attachment from the selected item's own event. The frame
