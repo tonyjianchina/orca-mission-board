@@ -1,3 +1,10 @@
+# v1.7.3
+
+- 更新看板后，同一 Orca 构建中已验证兼容的旧窗口可自动恢复跳转。重连期间首次点击「原会话」会等待当前窗口响应。
+- 跳转超时或窗口未响应时，按钮下方会提示按 ⌘R 重新加载当前 Orca 窗口。任务更新和草稿提示仍可见。
+- Compatible windows on the same Orca build reconnect after a board update. The first click waits for the originating window to respond.
+- If navigation times out or the window stops responding, a hint below the button explains how to reload with ⌘R. Task and draft notices stay visible.
+
 # v1.7.2
 
 - 「状态」和「分组」视图将「最近完成」移到「待我处理」右侧。顶部筛选按钮也按新顺序排列。

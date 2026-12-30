@@ -54,19 +54,25 @@ function message(text,origin) {
 async function action(name,input,control) {
   const origin = $('drawer').contains(control) ? selected : null
   const selection = selected
+  function report(text,error=false) {
+    if (name!=='jump' || !origin) return message(text,origin)
+    if (origin!==selected) return
+    $('jumpFeedback').classList.toggle('error',error)
+    $('jumpFeedback').textContent=text
+  }
   control.disabled = true
   try {
     if (name!=='jump') return message(await request(name,input),origin)
-    message(t('正在定位…'),origin)
+    report(t('正在定位…'))
     let result = await request(name,{...input,tickets:true})
     while (result?.ticket) {
       await new Promise(resolve=>setTimeout(resolve,250))
       result = await request('jumpResult',{ticket:result.ticket})
     }
     if (selection!==selected) return
-    message(result,origin)
+    report(result)
   }
-  catch(error) { message(error.message,origin) }
+  catch(error) { report(error.message,true) }
   finally { control.disabled = false }
 }
 function relative(at) {
@@ -690,6 +696,7 @@ async function openDetail(r,trigger) {
   const selection = {...r}
   modelControls.reset()
   selected = selection
+  $('jumpFeedback').textContent=''
   detail = null
   clearCard()
   $('links').replaceChildren()

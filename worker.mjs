@@ -149,7 +149,7 @@ export default function activate(orca) {
     })
   }
 
-  const navigation = pairedNavigation(orca,(id,gen)=>!!gen && rail.windows.usable(id,gen))
+  const navigation = pairedNavigation(orca,(id,gen)=>!!gen && rail.windows.canNavigate(id,gen))
   const bridge=modelBridge(orca,rail,async()=>{
     await orca.host.call('statusBar.update',bridgeStatus(board.counts,await rail.status(),++probe))
   })
@@ -220,8 +220,8 @@ export default function activate(orca) {
     const {log,...snapshot} = summary(board,state?.seen || {})
     snapshot.rail = status
     {
-      const ready=rail.windows.usable(ctx.panel.id)
-      snapshot.modelBridge=!!(ready && status.capabilities?.nativePicker)
+      const ready=status.active && status.capabilities?.navigationBridge
+      snapshot.modelBridge=!!(rail.windows.usable(ctx.panel.id) && status.capabilities?.nativePicker)
       snapshot.rows = snapshot.rows.map((row,i)=>{
         const target = resolveNavigationTarget(board.rows[i],null,ready)
         return {...row,jump:!!target,target:target?.kind || null}
@@ -234,7 +234,8 @@ export default function activate(orca) {
   orca.panels.handle('detail',async (input,ctx)=>{
     const row = find(input)
     const description = await taskDescription(row)
-    const ready=rail.windows.usable(ctx.panel.id)
+    const status=await rail.status()
+    const ready=status.active && status.capabilities?.navigationBridge
     const target=child=>resolveNavigationTarget(row,child,ready)
     return {lane:row.lane,roundId:row.roundId ?? null,...description,criteria:row.criteria || '',
       urls:row.urls || [],images:imageInfo(row.question),askedAt:row.question?.askedAt || null,
@@ -256,7 +257,10 @@ export default function activate(orca) {
   orca.panels.handle('jump',async (input,ctx)=>{
     const fromLink = input.link!=null
     const task = fromLink ? linkTarget(board,input.link) : find(input)
-    const ready=!!input.tickets && rail.windows.usable(ctx.panel.id)
+    // Queue the first click even before this panel's first heartbeat. Only a
+    // verified renderer in the originating window can claim the ticket.
+    const status=await rail.status()
+    const ready=input.tickets && status.active && status.capabilities?.navigationBridge
     const dest=resolveNavigationTarget(task,input.child,ready)
     if(!ready) {
       if(fromLink && !dest) throw Error('请先启用精准会话跳转才能打开此链接')
@@ -302,12 +306,13 @@ export default function activate(orca) {
 export function registerBridgeHello(orca,rail,navigation,getBoard,bridge) {
   orca.panels.handle('bridgeHello',async(input,ctx)=>{
     if(!input?.generation) return {}
-    const wasReady=rail.windows.usable(ctx.panel.id)
+    const wasReady=rail.windows.canNavigate(ctx.panel.id)
     const {ready}=await rail.windows.update(ctx.panel.id,input.generation)
     const status=await rail.status()
-    if(!ready || !status.active || input.generation!==status.bridgeGen) return {}
+    if(!ready || !rail.windows.canNavigate(ctx.panel.id,input.generation)) return {}
     const board=getBoard()
     if(!wasReady && board) orca.panels.post('updated',{at:board.at},{panel:ctx.panel.id})
+    if(input.generation!==status.bridgeGen) return {token:navigation.pulse()}
     const models=status.capabilities?.nativePicker && bridge?.claim(ctx.panel,input.generation)
     return {token:navigation.pulse(),readSync:status.capabilities?.readSync,...models?.length && {models}}
   })

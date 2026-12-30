@@ -29,6 +29,7 @@ test('刷新时保留未变的卡片与焦点，详情过期后仍按最新目�
     children:[{title:'子任务',jump:true}]}
   const events = new Map()
   const jumps = []
+  let jumpError='无法跳转，请按 ⌘R 重新加载当前 Orca 窗口后再试'
   const copies = []
   const visibility = []
   const problems = []
@@ -39,7 +40,11 @@ test('刷新时保留未变的卡片与焦点，详情过期后仍按最新目�
       if (name==='snapshot') return summary({hosts:[host],rows:[row],at:Date.now(),problems},{[row.id]:row.at})
       if (name==='detail') return detail
       if (name==='copySession') { copies.push(input.link); return true }
-      if (name==='jump') jumps.push(input)
+      if (name==='jump') {
+        jumps.push(input)
+        if (jumpError) throw Error(jumpError)
+        return '已打开原会话'
+      }
     }
   }}
   await import('./board.js')
@@ -110,8 +115,15 @@ test('刷新时保留未变的卡片与焦点，详情过期后仍按最新目�
   assert.equal($('jump').textContent,'配对主机 · 原会话 ↗')
   await $('jump').onclick()
   assert.deepEqual(jumps,[{id:row.id,tickets:true}])
+  assert.match($('jumpFeedback').textContent,/⌘R 重新加载/)
+  assert($('jumpFeedback').classList.contains('error'))
+  assert.match($('feedback').textContent,/任务已更新/)
+  await events.get('updated')()
+  assert.match($('jumpFeedback').textContent,/⌘R/)
+  jumpError=null
 
   await openCard()
+  assert.equal($('jumpFeedback').textContent,'')
   assert.match($('context').textContent,/任务已变化/)
   assert.equal($('jump').hidden,false)
   assert.equal($('jump').textContent,'配对主机 · 原会话 ↗')
@@ -122,6 +134,8 @@ test('刷新时保留未变的卡片与焦点，详情过期后仍按最新目�
   assert.equal(document.getElementById('conversation'),null)
   await $('jump').onclick()
   assert.equal(jumps.length,2)
+  assert.equal($('jumpFeedback').textContent,'已打开原会话')
+  assert(!$('jumpFeedback').classList.contains('error'))
   // Isolated editors can deny clipboard access. Verify the native fallback,
   // its independent title control, and that pasting alone does not navigate.
   assert.equal($('copySession').hidden,true)

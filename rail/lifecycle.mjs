@@ -115,11 +115,13 @@ export function bridgeWindows(status,persist,now=Date.now) {
     win.seen=at
     return win
   }
-  function usable(id,generation) {
+  function usable(id,generation,navigationOnly=false) {
     const w=windows.get(id),s=status()
-    return !!(s.active && s.capabilities?.navigationBridge && w && s.bridgeGen &&
-      w.event===s.installEventId && w.gen===s.bridgeGen && (!generation||generation===w.gen) && now()-w.pulse<15000)
+    if (!s.active || !s.capabilities?.navigationBridge || !w?.gen || !s.bridgeGen ||
+        w.event!==s.installEventId || (generation && generation!==w.gen) || now()-w.pulse>=15000) return false
+    return w.gen===s.bridgeGen || !!(navigationOnly && s.navigationPredecessors?.includes(w.gen))
   }
+  const canNavigate=(id,generation)=>usable(id,generation,true)
   function update(id,gen) {
     if(!id) return Promise.resolve({})
     const w=mount(id)
@@ -134,17 +136,17 @@ export function bridgeWindows(status,persist,now=Date.now) {
       if(!s.firstLaunchConfirmed) {
         if(ready) {
           if(await persist('confirm',event)) s.firstLaunchConfirmed=true
-        } else if(!gen && !s.noticeConsumed && now()-w.since>=6000 &&
+        } else if(!gen && !canNavigate(id) && !s.noticeConsumed && now()-w.since>=6000 &&
           (s.staleAtCommit?.includes(id) || (w.gen && w.gen!==s.bridgeGen && now()-w.pulse<15000))) {
           if(await persist('consume',event)) {s.noticeConsumed=true;notice=true}
         }
       }
-      return {ready:usable(id),confirmed:!!s.firstLaunchConfirmed,notice:notice && status().active && !s.firstLaunchConfirmed}
+      return {ready:canNavigate(id),confirmed:!!s.firstLaunchConfirmed,notice:notice && status().active && !s.firstLaunchConfirmed}
     })
     queue=promise.catch(()=>{})
     return promise
   }
-  return {usable,update,panels:()=>[...windows].filter(([,w])=>now()-w.mounted<15000).map(([id])=>id)}
+  return {usable,canNavigate,update,panels:()=>[...windows].filter(([,w])=>now()-w.mounted<15000).map(([id])=>id)}
 }
 
 // Cache only the expensive renderer digest. Authorization and transaction

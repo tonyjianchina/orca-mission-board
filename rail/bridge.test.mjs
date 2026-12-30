@@ -61,6 +61,37 @@ test('old generation is evidence and cannot claim the new ticket',async()=>{
   assert(!w.usable('A'))
   assert((await w.update('A')).notice)
 })
+test('an upgrade preserves the first click through a verified navigation-only heartbeat',async()=>{
+  const w=windows(['A'])
+  const old='aaaaaaaaaaaa'
+  w.status.navigationPredecessors=[old]
+  Object.assign(w.status.capabilities,{nativePicker:true,readSync:true})
+  const handlers={}
+  const register=(name,handler)=>{handlers[name]=handler}
+  const orca={panels:{handle:register,post(){}},commands:{register},host:{call:async()=>{}}}
+  const navigation=pairedNavigation(orca,(id,generation)=>w.canNavigate(id,generation))
+  registerBridgeHello(orca,{windows:w,status:async()=>w.status},navigation,()=>null,
+    {claim:()=>assert.fail('old renderer cannot pick models')})
+  const panel={id:'A',surface:'editor'}
+  const {ticket:token}=navigation.open('peer',{session:'target'},panel)
+  const input={generation:old,token}
+  assert.equal(handlers.claimNavigation(input,{panel}),null)
+  assert.deepEqual(await handlers.bridgeHello(input,{panel}),{token})
+  assert.equal(handlers.claimNavigation(input,{panel:{id:'B'}}),null)
+  assert.equal(handlers.claimNavigation(input,{panel}).session,'target')
+  handlers.navigatePaired({...input,result:'opened'})
+  assert.equal(await navigation.result(token),'已打开原会话')
+  w.advance(6000)
+  assert.equal((await w.update('A')).notice,false)
+  assert(!w.usable('A'))
+  assert.deepEqual(w.events,[])
+  w.advance(9000)
+  assert(!w.canNavigate('A'))
+  await handlers.bridgeHello(input,{panel})
+  assert(w.canNavigate('A'))
+  w.status.active=false
+  assert(!w.canNavigate('A'))
+})
 test('bridgeHello immediately refreshes only the newly ready panel, never on renewal',async()=>{
   const w=windows(), posts=[]
   let hello
@@ -166,6 +197,7 @@ test('all terminal responses include a bilingual message and unknown errors fail
     try {message=await navigation.result(token);assert(result.startsWith('opened'))}
     catch(e){assert(!result.startsWith('opened'));message=e.message}
     assert(locale.includes('"'+message+'":'),message)
+    assert.equal(message.includes('⌘R'),['timeout','unclaimed','unavailable','failed','wrong'].includes(result))
   }
 })
 test('Native read adapter preserves manual read checks and exact turn evidence',async()=>{

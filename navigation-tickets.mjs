@@ -7,10 +7,10 @@ const errors={
   "unreachable": "无法连接会话所在主机",
   "ambiguous": "找到多个匹配的会话标签页",
   "tab-missing": "当前窗口未找到原会话标签页",
-  "timeout": "打开原会话超时",
-  "unclaimed": "来源窗口未接收跳转请求，请重新打开看板",
-  "unavailable": "精准会话跳转不可用，请查看诊断",
-  "failed": "未能选中原会话标签页",
+  "timeout": "跳转超时，请按 ⌘R 重新加载当前 Orca 窗口后再试",
+  "unclaimed": "当前窗口未响应，请按 ⌘R 重新加载当前 Orca 窗口后再试",
+  "unavailable": "无法跳转，请按 ⌘R 重新加载当前 Orca 窗口后再试",
+  "failed": "未能选中原会话，请按 ⌘R 重新加载当前 Orca 窗口后再试",
   "overridden": "远端更新切换了当前标签页"
 }
 // Complete the panel request before waiting for the renderer command. The
@@ -53,7 +53,7 @@ export function pairedNavigation(orca,usable=()=>true) {
   })
   function open(host,dest,panel) {
     if (pending) throw new Error('正在打开会话，请稍候')
-    if (!panel?.id) throw new Error('无法识别来源窗口，请重新打开看板')
+    if (!panel?.id) throw new Error(errors.unclaimed)
     const token = panel.surface+':'+randomUUID()
     const target = {host,worktree:dest.id ?? null,session:dest.session ?? null}
     const timer = setTimeout(()=>{

@@ -217,7 +217,8 @@ kbd {font-family:inherit;font-size:11px;font-weight:500;color:var(--sub);backgro
 #close,#jump {border:0}
 #close {flex:none;font:21px/1.1 sans-serif;width:30px;height:30px;padding:0;color:var(--sub)}
 #jump {font-size:12px;font-weight:550;padding:6px;color:var(--link);white-space:normal;word-break:keep-all;text-wrap:balance}
-#feedback:not(:empty) {margin-top:8px;color:var(--copy);font-size:12px;padding:8px 10px;background:var(--canvas);border-radius:6px}
+#jumpFeedback:not(:empty),#feedback:not(:empty) {margin-top:8px;color:var(--copy);font-size:12px;padding:8px 10px;background:var(--canvas);border-radius:6px}
+#jumpFeedback.error:not(:empty) {color:color-mix(in srgb,#d97706 48%,var(--fg));background:color-mix(in srgb,#f59e0b 11%,var(--bg))}
 #feedback .review {margin-left:8px;padding:2px 6px;color:var(--blue)}
 #feedback.error {color:color-mix(in srgb,#df5252 70%,var(--fg))}
 .sheet {flex:1;min-height:0;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;padding:20px var(--pad) 32px}

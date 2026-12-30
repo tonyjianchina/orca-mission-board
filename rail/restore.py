@@ -8,13 +8,35 @@ import json
 import os
 import tempfile
 import time
-from control import Control, Token, STATE, PENDING, sync
+from control import Control, Token, STATE, PENDING, sync, valid_generation
 from discover import APP, Build, Incompatible, require, sha
 from preflight import GENERATOR, preflight, qualified
 
 
 def fingerprint(b):
     return sha(json.dumps([b.build(),b.hash,b.electron,GENERATOR],sort_keys=True).encode())
+
+
+def navigation_predecessors(records,current,consent):
+    """Follow verified in-place upgrades on this exact Orca build only."""
+    if not (current.get('capabilities') or {}).get('ownerWindow'):
+        return []
+    identity=('orcaVersion','appAsarHash','targetFile','userBaseHash')
+    previous={}
+    for row in records:
+        caps=row.get('capabilities') or {}
+        if (row.get('verified') is True and not row.get('closed') and
+                caps.get('navigationBridge') and caps.get('ownerWindow') and
+                valid_generation(consent,row.get('consentGeneration')) and
+                all(current.get(k) and row.get(k)==current[k] for k in identity)):
+            previous[row['afterHash']]=row
+    generations=[]
+    digest=current['beforeHash']
+    while digest in previous and digest!=current['afterHash']:
+        row=previous.pop(digest)
+        generations.append(row['bridgeGen'])
+        digest=row['beforeHash']
+    return generations
 
 
 def audit(control,b=None):
@@ -35,6 +57,8 @@ def audit(control,b=None):
         status.update(state=b.classify(control.read('ledger')),version=b.version,electron=b.electron,
                       hash=b.hash,appAsarHash=b.asar,qualified=qualified(b),active=bool(row))
         if row:
+            status['navigationPredecessors']=navigation_predecessors(
+                control.read('ledger').get('records',{}).values(),row,consent)
             status.update({k:row.get(k) for k in ('bridgeGen','installEventId','staleAtCommit',
                                                   'capabilities','firstLaunchConfirmed','noticeConsumed')})
             status['lastRevokedGeneration']=consent['lastRevokedGeneration']

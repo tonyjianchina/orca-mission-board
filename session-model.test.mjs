@@ -59,7 +59,7 @@ function harness(config={}) {
     }
   })
   const rail={status:async()=>({active:true,bridgeGen:generation,capabilities:{nativePicker:true}}),
-    windows:{usable:(_,gen)=>!gen || gen===generation,update:async()=>({ready:true})}}
+    windows:{usable:(_,gen)=>!gen || gen===generation,canNavigate:(_,gen)=>gen===generation,update:async()=>({ready:true})}}
   const orca={panels:{handle:(k,fn)=>handlers[k]=fn}}
   async function drain() {
     const ctx={panel}

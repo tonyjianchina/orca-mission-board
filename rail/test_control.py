@@ -4,7 +4,7 @@ from fixtures import Fixture, fixture, BINDINGS
 from discover import Build, Incompatible, sha
 from control import Control, Token, exchange
 from preflight import generate, GENERATOR
-from restore import audit, action
+from restore import audit, action, navigation_predecessors
 
 
 class Crash(Exception):
@@ -19,6 +19,20 @@ def fail_at(phase):
 
 
 class C1(Fixture):
+    def test_navigation_predecessors_require_verified_same_build_chain(self):
+        self.install()
+        row=self.ctrl.read('ledger')['activeInstall']
+        row['capabilities']['ownerWindow']=True
+        consent=self.ctrl.consent()
+        current=dict(row,beforeHash=row['afterHash'],afterHash='next',bridgeGen='bbbbbbbbbbbb')
+        def generations(previous):
+            return navigation_predecessors([previous,current],current,consent)
+        self.assertEqual(generations(row),[self.gen])
+        for change in (dict(verified=False),dict(closed=True),dict(appAsarHash='other'),
+                       dict(afterHash='unrelated'),dict(userBaseHash='other'),
+                       dict(capabilities=dict(navigationBridge=True)),dict(consentGeneration=-1)):
+            self.assertEqual(generations(dict(row,**change)),[])
+
     def test_once(self):
         self.assertEqual(self.install(),'verified')
         with self.assertRaises(Incompatible):
