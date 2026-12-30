@@ -1,6 +1,6 @@
 import {t,locale} from './locale.js'
-export const lanes = {unread:t('未读'),needs:t('待我处理'),running:t('进行中'),waiting:t('等待/计划'),done:t('最近完成'),quiet:t('静默工作区')}
-export const short = {needs:t('待我'),running:t('进行'),waiting:t('等待'),done:t('完成')}
+export const lanes = {unread:t('未读'),needs:t('待我处理'),done:t('最近完成'),running:t('进行中'),waiting:t('等待/计划'),quiet:t('静默工作区')}
+export const short = {needs:t('待我'),done:t('完成'),running:t('进行'),waiting:t('等待')}
 export const initial = {mode:'group',host:'all',owner:null,source:'all',lane:'',query:'',quiet:false,hideRead:false,row:false}
 const types = {bot:'Bot',project:t('项目')}
 const order = new Intl.Collator(locale,{numeric:true})

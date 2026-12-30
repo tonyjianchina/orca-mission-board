@@ -52,7 +52,7 @@ test('按主机原生顺序排列，文件夹和 Bot 去重，保留同名归属
   assert.equal(owners.size,9)
   const owner = local[1].id
   assert.equal(owners.get(owner).total,3)
-  assert.deepEqual(select(board,{...initial,owner}).groups.flatMap(g=>g.rows.map(r=>r.id)),['b','unread','read'])
+  assert.deepEqual(select(board,{...initial,owner}).groups.flatMap(g=>g.rows.map(r=>r.id)),['unread','read','b'])
   const hidden = directoryFor(board,{...initial,owner,hideRead:true})
   assert.equal(hidden.total,9)
   assert.equal(hidden.owners.get(owner).total,2)
@@ -85,7 +85,8 @@ test('缺失侧栏时按名称回退，名称与 ID 不冲突，文件夹可仅�
   const old = board.rows.at(-1)
   const key = ownerKey(board.rows[1])
   assert.notEqual(ownerKey(old),key)
-  assert.deepEqual(select(board,{...state,owner:ownerKey(old)}).groups[1].rows,[old])
+  const view = select(board,{...state,owner:ownerKey(old)})
+  assert.deepEqual(view.groups.find(group=>group.lane==='running').rows,[old])
   host.sidebar = [{id:'a',folderName:'同事'},{id:'b',folderName:'同事'},{id:'c',folderId:'f'}]
   const [a,b,c] = directoryFor(board,state).branches[0].children
   assert.equal(a.folder,b.folder)
@@ -151,7 +152,7 @@ test('面板搜索临时展开，折叠、定位、键盘切换和刷新使用�
   query('本机 研发 助手')
   press(search,'Enter')
   assert.equal(search.value,'')
-  assert.deepEqual(cards(),['b','unread','read'])
+  assert.deepEqual(cards(),['unread','read','b'])
   assert.equal(find('.entry[aria-current=true]').closest('[hidden]'),null)
   press(document.body,']')
   assert.deepEqual(cards(),['a'])

@@ -1,3 +1,8 @@
+# v1.7.2
+
+- 「状态」和「分组」视图将「最近完成」移到「待我处理」右侧。顶部筛选按钮也按新顺序排列。
+- Both views now show Completed immediately after Needs review, followed by Running and Waiting. The status filters follow the same order.
+
 # v1.7.1
 
 - Embed the button in Orca's activity bar alongside exact navigation. The floating helper and its Accessibility permission are retired. Users who previously enabled only that helper can activate the embedded button in **Activity bar**.

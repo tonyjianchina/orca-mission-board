@@ -30,7 +30,8 @@ test('完成总数包含未读，筛选范围和连续阅读顺序独立',()=>{
   assert.equal(open.unread.length,2)
   assert.deepEqual(open.groups[0].rows,reading.slice(1))
   assert.equal(select(after,{...filter,query:'结果 b'}).unread.length,1)
-  assert.equal(select(after,initial).groups[3].rows.at(-1).id,reading[0].id)
+  const done = select(after,initial).groups.find(group=>group.lane==='done')
+  assert.equal(done.rows.at(-1).id,reading[0].id)
   const updated = summary(board,{[reading[0].id]:now})
   updated.rows[2].at=now+1
   updated.rows.reverse()
