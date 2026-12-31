@@ -8,7 +8,7 @@ Find the tasks that need you across paired Macs. Review a bot question, reply in
 
 ## Get started
 
-Use Orca 1.4.323 or later in `/Applications/Orca.app` on macOS (CLI/headless runtime and automated test/DOM suite verified on Orca 1.4.326). In **Settings → Plugins**, install from `https://github.com/tonyjianchina/orca-mission-board` at a published version tag, from the Orca community catalog once listed, or select a local release folder. Review the permissions and approve the installation in Orca.
+Use Orca 1.4.323 or later in `/Applications/Orca.app` on macOS. In **Settings → Plugins**, install from `https://github.com/tonyjianchina/orca-mission-board` at a published version tag, from the Orca community catalog, or select a local release folder. Review the permissions and approve the installation in Orca.
 
 Click the counts at the bottom left or run **Open Mission Board**. The board follows Orca’s interface language, using Chinese for Chinese locales and English otherwise. The editor file retains its Chinese name to preserve existing workspaces.
 
@@ -18,6 +18,12 @@ Click the counts at the bottom left or run **Open Mission Board**. The board fol
 - **Open** opens the bot chat via Orca CLI or opens the owning workspace when available. On a paired Mac, a CLI request confirms dispatch to that host.
 
 Archived bot and project results load the last assistant message from the original host and session via Orca CLI. If unavailable, the board shows the saved summary or a retry notice.
+
+## Optional link to the Full Edition
+
+**Get full edition** opens the [edition comparison and download page](https://mission-board.c6silab.com/en/#download) in your default browser through Orca’s public `shell.openExternal` API. Only a click or keyboard activation requests the page. Orca may ask you to confirm. Cancelling leaves the board unchanged. No task information is added to the URL. The board does not download or install anything.
+
+The Community Edition can open bot chats and workspaces. The independently distributed Full Edition can locate an original chat tab across connected windows when precise navigation is enabled and the target can be identified. It is outside the Orca community review process. **On compatible installations it backs up and modifies Orca.app interface scripts by default, which breaks strict code signature verification.** Both editions use the same plugin ID and cannot be installed together. Restore any Full Edition changes before uninstalling it to switch back.
 
 ## Runtime boundaries and local read-only reads
 

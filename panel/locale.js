@@ -3,6 +3,12 @@ export const english = !/^zh(?:-|$)/i.test(globalThis.window?.orca?.locale || 'z
 export const locale = english ? 'en-US' : 'zh-CN'
 const messages = {
   "任务看板": "Mission Board",
+  "完整版支持跨窗口直达原会话": "Return to the original chat across windows",
+  "跨窗口直达原会话": "Return to chats across windows",
+  "官网下载": "Get full edition",
+  "下载完整版": "Get full edition",
+  "前往任务看板官网下载完整版。在兼容的 Orca 版本中启用精准跳转后，可跨窗口定位到原会话标签页。": "Visit the Mission Board website to download the full edition. With precise navigation enabled on a compatible Orca version, you can return to the original chat tab in another window.",
+  "无法打开官网，请稍后重试": "Could not open the website. Try again later.",
   "筛选任务状态": "Filter by status",
   "在主编辑区打开": "Open in the main editor",
   "宽屏 ↗": "Expand ↗",

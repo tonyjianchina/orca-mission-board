@@ -1,6 +1,7 @@
 import {t,english,locale,translateShell} from './locale.js'
 import {initial,select,short,lanes,fullyReplied,unansweredChoices,directoryFor} from './filter.js'
 import {$,active,button,el} from './dom.js'
+import {setupFullEdition} from './full-edition.js'
 import {navigation} from './navigation.js'
 import {observeVisibility} from './visibility.js'
 import {setupSidebars} from './sidebar.js'
@@ -33,6 +34,7 @@ api.plugin.on('drawer-width',drawerSize.sync)
 let sending = false
 let lastError = ''
 handleLinks($('drawer'),api,message)
+setupFullEdition(api,message)
 const time = at => new Date(at).toLocaleTimeString(locale,{hour12:false})
 const fullTime = at => new Date(at).toLocaleString(locale,{hour12:false})
 

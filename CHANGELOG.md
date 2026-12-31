@@ -1,3 +1,9 @@
+# v1.8.1
+
+- The board title now includes an optional link to the [Full Edition comparison and download page](https://mission-board.c6silab.com/en/#download). A shorter link fits the sidebar. Orca handles the user gesture and confirmation through `shell.openExternal`. No new permissions, automatic downloads or installation.
+- Exact cross-window navigation requires the separate Full Edition and a compatible setup. Full Edition modifies compatible Orca.app interface scripts by default, which breaks strict signature verification. Community Edition does not change Orca.app.
+- 宽屏标题旁新增[完整版官网入口](https://mission-board.c6silab.com/#download)，窄栏保留短链接。仅在点击或键盘激活后请求打开网页，无新增权限，不自动下载安装。跨窗口精准跳转需要单独安装完整版并满足兼容条件。完整版默认修改兼容的 Orca.app 界面脚本，导致严格签名校验失败。社区版不修改 Orca.app。
+
 # v1.8.0
 
 - Community catalog release: removed the optional `/Applications/Orca.app` renderer patching subsystem (`rail/`, `upgrade_watch.py`, activity bar button, cross-window exact navigation, native model picker, and bidirectional native read sync) along with the `syncRead` / `navigatePaired` commands and `bot-replies` / `navigation` / `board-bridge` status bar items.
