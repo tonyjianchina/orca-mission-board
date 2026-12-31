@@ -668,6 +668,9 @@ test('真实 worker 离线激活验证精确注册集合、counts 载荷、1.7.2
     'openTaskFile','reply','sidebarWidth','snapshot','visibility','wide'
   ])
   const snap1 = await first.panels.get('snapshot')({mode:'group'},{panel:{id:'p1',surface:'panel'}})
+  assert.equal(snap1.surface,'panel')
+  const editor = await first.panels.get('snapshot')({mode:'group'},{panel:{id:'e1',surface:'editor'}})
+  assert.equal(editor.surface,'editor')
   assert.equal(snap1.problems.length,0)
   assert.equal(snap1.rows.length,1)
   assert.equal(snap1.rows[0].read,false)

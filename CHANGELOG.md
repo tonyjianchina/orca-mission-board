@@ -1,5 +1,7 @@
 # v1.8.1
 
+- Restored the sidebar’s Expand button when Orca exposes the editor API in both views.
+- 修复 Orca 在侧栏和编辑区都提供文档接口时，侧栏缺少“宽屏”按钮的问题。
 - The board title now includes an optional link to the [Full Edition comparison and download page](https://mission-board.c6silab.com/en/#download). A shorter link fits the sidebar. Orca handles the user gesture and confirmation through `shell.openExternal`. No new permissions, automatic downloads or installation.
 - Exact cross-window navigation requires the separate Full Edition and a compatible setup. Full Edition modifies compatible Orca.app interface scripts by default, which breaks strict signature verification. Community Edition does not change Orca.app.
 - 宽屏标题旁新增[完整版官网入口](https://mission-board.c6silab.com/#download)，窄栏保留短链接。仅在点击或键盘激活后请求打开网页，无新增权限，不自动下载安装。跨窗口精准跳转需要单独安装完整版并满足兼容条件。完整版默认修改兼容的 Orca.app 界面脚本，导致严格签名校验失败。社区版不修改 Orca.app。

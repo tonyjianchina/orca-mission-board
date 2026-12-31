@@ -408,3 +408,29 @@ test('社区版隐藏活动栏与模型切换入口，过期草稿严格校验�
   assert.equal(sends.length,1)
   assert.equal(sends[0].text,'final-reply')
 })
+
+for (const surface of ['panel','editor']) {
+  test('共用 HTML 入口时按宿主实际位置显示宽屏按钮 · '+surface,async t=>{
+    const window = setupPanel(t)
+    const calls = []
+    const events = new Map()
+    // Orca may inject the editor API into both frames when they share an entry.
+    window.orca = {
+      document:{async get(){calls.push('document')}},
+      plugin:{
+        on:(name,fn)=>events.set(name,fn),
+        async request(name) {
+          if (name==='snapshot') return {...summary({hosts:[],rows:[],at:Date.now(),problems:[]},{}),surface}
+          if (name==='wide') calls.push('wide')
+        }
+      }
+    }
+    await import('./board.js?surface='+surface)
+    await delay(0)
+    await events.get('updated')()
+    const wide = document.getElementById('wide')
+    assert.equal(wide.hidden,surface==='editor')
+    if (surface==='panel') wide.click()
+    assert.deepEqual(calls,surface==='panel'?['wide']:['document'])
+  })
+}

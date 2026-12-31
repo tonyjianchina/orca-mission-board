@@ -22,7 +22,7 @@ async function request(name,input=null) {
     throw new Error(t(String(error.message || error).replace(/^.*? with action_failed: /,'')))
   }
 }
-const editor = !!api.document
+let documentRequested = false
 let board, selected, detail, hosts, toastTimer, loading, pendingLoad
 let documents
 const drafts = new Map()
@@ -307,6 +307,12 @@ async function fetchBoard(refresh=false) {
   $('refresh').disabled = true
   try {
     board = await request('snapshot',{refresh,mode:state.mode,locale})
+    // Shared HTML entries can receive the document API even in a sidebar.
+    $('wide').hidden = board.surface !== 'panel'
+    if (board.surface==='editor' && api.document && !documentRequested) {
+      documentRequested = true
+      api.document.get().catch(e=>message(e.message))
+    }
     if (english) for (const host of board.hosts) {
       if (host.id==='local') host.name = host.name.replace(/^本机(?= |$)/,'Local')
     }
@@ -793,7 +799,6 @@ document.addEventListener('click',event=>{
   if (event.composedPath().some(node=>node.matches?.('#drawer,.card,#sidebar,button,input,select,label,dialog'))) return
   closeDetail()
 })
-$('wide').hidden = editor
 $('wide').onclick = ()=>action('wide',null,$('wide'))
 $('refresh').onclick = ()=>fetchBoard(true)
 const search = $('search')
@@ -827,7 +832,6 @@ $('quiet').onclick = ()=>{
   if (state.quiet) document.querySelector('.lane.quiet')?.scrollIntoView()
 }
 for (const b of $('mode').children) b.onclick = ()=>switchMode(b.dataset.mode)
-if (editor) api.document.get().catch(e=>message(e.message))
 const visible = observeVisibility(request,()=>fetchBoard())
 api.plugin.on('updated',()=>visible() && fetchBoard())
 api.plugin.on('reply-state',data=>{

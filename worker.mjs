@@ -139,6 +139,7 @@ export default function activate(orca, deps = {}) {
     else if (input?.refresh) await schedule.afterCurrent()
     // Keep the summary and its navigation targets on the same refresh.
     const {log,...snapshot} = summary(board,state?.seen || {})
+    snapshot.surface = ctx.panel.surface
     snapshot.rows = snapshot.rows.map((row,i)=>{
       const target = resolveNavigationTarget(board.rows[i],null)
       return {...row,jump:!!target,target:target?.kind || null}
