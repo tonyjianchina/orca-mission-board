@@ -1,3 +1,13 @@
+# v1.8.2
+
+- 默认卡片改用 12 px 标题和 11 px 正文，缩小段间留白，方便在同一屏浏览更多任务。标题仍可显示三行，任务说明和进展各保留两行。
+- 常规卡片将归属、时间和直达操作排在一行。待处理卡片保留两行底栏，处理和直达按钮仍有 24 px 的可点击高度。单行模式和快捷键保持不变。
+- 社区版不修改 Orca.app。本次更新不增加权限。
+
+- Default cards use 12 px titles and 11 px body text with tighter spacing. Titles still span up to three lines, with two lines each for context and progress.
+- Standard cards put ownership, time and Open on one line. Cards that need review keep a two-line footer with 24 px click targets for Review and Open. Compact rows and shortcuts are unchanged.
+- Community Edition leaves Orca.app untouched and requires no new permissions.
+
 # v1.8.1
 
 - Restored the sidebar’s Expand button when Orca exposes the editor API in both views.
