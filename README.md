@@ -19,6 +19,8 @@ Click the counts at the bottom left or run **Open Mission Board**. The board fol
 
 Archived bot and project results load the last assistant message from the original host and session via Orca CLI. If unavailable, the board shows the saved summary or a retry notice.
 
+Bot home chats using their default title display as `<Bot name> · Home chat` in English and `【<Bot name>】-主对话` in Chinese (falling back to `Home chat` / `主对话` when empty), while custom titles, bot items and project sessions stay unchanged.
+
 ## Optional link to the Full Edition
 
 **Get full edition** opens the [edition comparison and download page](https://mission-board.c6silab.com/en/#download) in your default browser through Orca’s public `shell.openExternal` API. Only a click or keyboard activation requests the page. Orca may ask you to confirm. Cancelling leaves the board unchanged. No task information is added to the URL. The board does not download or install anything.

@@ -1,3 +1,13 @@
+# v1.8.3
+
+- Bot 主对话卡片使用默认名称时，中文界面显示为 `【<Bot 名>】-主对话`（例如 `【余光】-主对话`、`【OPC 经营看板】-主对话`），英文界面显示为 `<Bot 名> · Home chat`。Bot 名为空或仅空白时回退为「主对话」/ `Home chat`，并防止重复拼接。
+- 卡片列表、悬停提示（tooltip）、右侧详情抽屉头部以及旧版跨天未读归档恢复保持一致；普通非主对话、Bot 事项卡、项目会话及卡片底部元数据保持不变。
+- 社区版不修改 Orca.app。本次更新不增加权限。
+
+- Bot home chat cards using their default title now display the Bot name prefix: `<Bot name> · Home chat` in English and `【<Bot name>】-主对话` in Chinese (falling back to `Home chat` / `主对话` when the Bot name is empty or whitespace, without duplicating prefixes).
+- Card lists, tooltips, the detail drawer header and restored legacy unread archives stay consistent. Custom titles, bot items, project sessions and card footer metadata remain unchanged.
+- Community Edition leaves Orca.app untouched and requires no new permissions.
+
 # v1.8.2
 
 - 默认卡片改用 12 px 标题和 11 px 正文，缩小段间留白，方便在同一屏浏览更多任务。标题仍可显示三行，任务说明和进展各保留两行。

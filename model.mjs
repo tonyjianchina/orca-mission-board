@@ -3,6 +3,7 @@ import {day} from './sources.mjs'
 import {itemText,agentText,specificTitle,questionNote} from './card-text.mjs'
 import {sessionLink} from './panel/session-link.js'
 import {fullyReplied} from './panel/filter.js'
+import {homeChatTitle} from './panel/locale.js'
 
 const lanes = {needs_you:'needs', in_progress:'running', planned:'waiting', waiting:'waiting', done:'done'}
 const agentLanes = {working:'running', blocked:'needs', waiting:'needs', done:'done'}
@@ -297,7 +298,9 @@ export function build({data,problems}, now = Date.now(), retained = {}, rounds =
     if (old.lane==='done' && !ids.has(old.id) && hosts.some(h=>h.id===old.host)) {
       const feed = feedFor(old.host)
       const botId = old.source==='bot' && old.botId && feed?.bots.some(b=>b.id===old.botId) ? old.botId : null
-      rows.push({...old, botId, archived:true, jump:archivedJump(old,feed)})
+      const home = old.source==='bot' && !old.number && (old.home===true || old.title==='主对话' || old.title==='Home chat')
+      const title = home ? homeChatTitle(old.owner, false) : old.title
+      rows.push({...old, title, ...(home ? {home:true} : {}), botId, archived:true, jump:archivedJump(old,feed)})
     }
   }
   rows.sort(compareRows)
@@ -338,6 +341,7 @@ export function summary(board, read) {
     id:row.id,host:row.host,lane:row.lane,source:row.source,owner:row.owner,agent:row.agent || '',
     botId:row.botId || null,
     title:row.title,context:row.context || '',note:row.note || '',
+    ...(row.home ? {home:true} : {}),
     at:row.at ?? null,hint:row.hint || '',number:row.number || null,
     replied:!!row.replied,awaitingAnswer:!!row.awaitingAnswer && !row.agentNeedsAction,
     schedule:row.lane==='waiting' ? row.schedule : null,

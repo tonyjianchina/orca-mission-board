@@ -1,4 +1,4 @@
-import {t,english,locale,translateShell} from './locale.js'
+import {t,english,locale,translateShell,rowTitle} from './locale.js'
 import {initial,select,short,lanes,fullyReplied,unansweredChoices,directoryFor} from './filter.js'
 import {$,active,button,el} from './dom.js'
 import {setupFullEdition} from './full-edition.js'
@@ -316,6 +316,10 @@ async function fetchBoard(refresh=false) {
     if (english) for (const host of board.hosts) {
       if (host.id==='local') host.name = host.name.replace(/^本机(?= |$)/,'Local')
     }
+    board = {...board,rows:board.rows.map(row=>{
+      const title = rowTitle(row)
+      return title===row.title ? row : {...row,title}
+    })}
     lastError = ''
     render()
   } catch(error) {

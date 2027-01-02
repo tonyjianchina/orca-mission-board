@@ -3,6 +3,7 @@ export const english = !/^zh(?:-|$)/i.test(globalThis.window?.orca?.locale || 'z
 export const locale = english ? 'en-US' : 'zh-CN'
 const messages = {
   "任务看板": "Mission Board",
+  "主对话": "Home chat",
   "完整版支持跨窗口直达原会话": "Return to the original chat across windows",
   "跨窗口直达原会话": "Return to chats across windows",
   "官网下载": "Get full edition",
@@ -233,6 +234,30 @@ const messages = {
   "请选完所有待答项后一起提交": "Answer all remaining questions before submitting.",
   "原会话已接收": "Received by chat",
   "未能确认送达，请在原会话核对，已暂停重复提交": "Delivery unconfirmed. Check the chat before retrying."
+}
+
+export function homeChatTitle(owner, useEnglish = english) {
+  const name = typeof owner === 'string' ? owner.trim() : ''
+  const base = useEnglish ? 'Home chat' : '主对话'
+  if (!name) return base
+  return useEnglish ? name + ' · ' + base : '【' + name + '】-' + base
+}
+
+export function formatHomeTitle(title, owner, {home = false, english: useEnglish = english} = {}) {
+  const raw = typeof title === 'string' ? title : ''
+  const name = typeof owner === 'string' ? owner.trim() : ''
+  const trimmed = raw.trim()
+  if (home) return homeChatTitle(name, useEnglish)
+  if (trimmed === '主对话' || trimmed === 'Home chat') return homeChatTitle(name, useEnglish)
+  if (name && (trimmed === '【' + name + '】-主对话' || trimmed === name + ' · Home chat')) {
+    return homeChatTitle(name, useEnglish)
+  }
+  return raw
+}
+
+export function rowTitle(row, useEnglish = english) {
+  if (!row || row.source !== 'bot' || row.number) return row?.title ?? ''
+  return formatHomeTitle(row.title, row.owner, {home: row.home === true, english: useEnglish})
 }
 
 export function t(text) {
